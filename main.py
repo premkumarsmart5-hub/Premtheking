@@ -224,11 +224,11 @@ def cmd_live_rule(a):
 
 
 def start_best_panel(dashboard, strategy, fn, payout, control, expiries=(2, 3, 5, 10, 15)):
-    """Fill the app's 'Best pair & expiry' panel (all day + current session, refreshed every
-    30 min) and let the app switch the live pair/expiry."""
+    """Fill the app's 'Best pair & expiry' panel (all day + every session, refreshed every
+    5 min) and let the app switch the live pair/expiry."""
     import threading
     import time as _t
-    from otcagent.ranker import best_matrix, current_session
+    from otcagent.ranker import best_all, current_session
     state = {"all": {}}
 
     def compute():
@@ -240,16 +240,17 @@ def start_best_panel(dashboard, strategy, fn, payout, control, expiries=(2, 3, 5
                                                  "python main.py scan --market real --days 14"})
                 else:
                     sess = current_session()
-                    allm = best_matrix(frames, strategy, fn, expiries, payout)
+                    full = best_all(frames, strategy, fn, expiries, payout)
+                    allm = full["all"]
                     state["all"] = allm
                     dashboard.set_best({
                         "strategy": strategy, "expiries": list(expiries), "breakeven": 1 / (1 + payout),
-                        "all": allm, "session": sess,
-                        "session_rank": best_matrix(frames, strategy, fn, expiries, payout, sess),
+                        "all": allm, "session": sess, "session_rank": full["sessions"][sess],
+                        "sessions": full["sessions"], "session_hours": full["session_hours"],
                         "pairs": sorted(frames), "computed_at": _t.strftime("%H:%M UTC", _t.gmtime())})
             except Exception as e:  # noqa: BLE001
                 dashboard.set_best({"error": f"ranking failed: {e}"})
-            _t.sleep(1800)
+            _t.sleep(300)
 
     def on_select(assets, expiry):
         if not 1 <= expiry <= 60:

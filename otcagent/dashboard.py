@@ -121,6 +121,13 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
 .use.rec{background:linear-gradient(135deg,#16a34a,#22c55e);border:0;color:#fff;font-weight:700}
 .use.cur{background:none;border-color:#60a5fa;color:#60a5fa}
 .livesel{font-size:12.5px;color:var(--mut);margin-bottom:8px}.livesel b{color:var(--txt)}
+.now{border-radius:16px;padding:14px;margin-bottom:12px;background:linear-gradient(135deg,#1e3a8a55,#4c1d9555);border:1px solid #60a5fa55;animation:rise .5s ease both}
+.now .lbl{font-size:11px;color:#93c5fd;text-transform:uppercase;letter-spacing:1px}
+.now .big2{font-size:26px;font-weight:900;margin:4px 0;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.now .big2 .x{font-size:15px;color:#c4b5fd;font-weight:700}
+.now.none{background:var(--card2);border-color:var(--line)}
+.sesr{display:grid;grid-template-columns:1.1fr 1fr 1.1fr;gap:6px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line);font-size:13px}
+.sesr.cur{background:#3b82f61a;border-radius:10px}
 .foot{color:#f59e0bcc;font-size:12px;text-align:center;margin-top:8px}
 .hidden{display:none}
 </style></head><body>
@@ -157,6 +164,10 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
 </div>
 <div class="card hidden" id=bestCard><h2>Best pair &amp; expiry</h2>
     <div class=livesel id=livesel></div>
+    <div id=bnow></div>
+    <h2 style="margin-top:4px">Best by session <span class=sub style="text-transform:none;letter-spacing:0">(your local time)</span></h2>
+    <div id=bses style="margin-bottom:14px"></div>
+    <h2>Rank pairs by expiry</h2>
     <div class=seg><button id=bmAll class=on>All day</button><button id=bmSes>This session</button></div>
     <div class=exps id=exps></div><div id=blist></div><div class=sub id=bnote style="margin-top:8px"></div></div>
 <div class=foot>Demo account only · signals are probabilities, not guarantees</div>
@@ -251,11 +262,34 @@ async function choose(assets,exp,warn){if(warn&&!confirm(warn))return;
   try{const r=await fetch('/api/select',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({assets,expiry:exp})});const j=await r.json();note(j.message,j.ok);
     if(j.ok){sel={assets,expiry:exp};renderBest();}}catch(e){note('agent not reachable',false);}}
-function renderBest(){if(!best){return;}$('bestCard').classList.remove('hidden');
+const SES=[['Asia / late',21,7,'Asia'],['London',7,12,'London'],['London-New York overlap',12,16,'London–NY overlap'],['New York',16,21,'New York']];
+function sessNow(){const h=new Date().getUTCHours()+new Date().getUTCMinutes()/60;
+  for(const s of SES){if(s[1]<s[2]?(h>=s[1]&&h<s[2]):(h>=s[1]||h<s[2]))return s;}return SES[0];}
+function lt(hUTC){const d=new Date();d.setUTCHours(hUTC,0,0,0);return d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});}
+function minsTo(hUTC){const n=new Date(),d=new Date(n);d.setUTCHours(hUTC,0,0,0);if(d<=n)d.setUTCDate(d.getUTCDate()+1);return Math.round((d-n)/60000);}
+function fmtM(m){return m>=60?Math.floor(m/60)+'h '+(m%60)+'m':m+'m';}
+function bestIn(m){let b=null;for(const e of best.expiries){for(const r of (m[e]||[])){if(r.recommended&&(!b||r.wilson_low>b.wilson_low))b={...r,expiry:e};}}return b;}
+function renderNow(){if(!best||!best.sessions)return;const cur=sessNow(),m=best.sessions[cur[0]]||{},b=bestIn(m);
+  if(b){$('bnow').innerHTML=`<div class=now><div class=lbl>Right now · ${cur[3]} · ends in ${fmtM(minsTo(cur[2]))}</div>
+    <div class=big2>${esc(b.pair)} <span class=x>${b.expiry} min expiry</span>
+    <button class="use rec" id=useNow>Use</button></div>
+    <div class=sub>${(b.win_rate*100).toFixed(1)}% win · final exam ${(b.exam_win_rate*100).toFixed(1)}% · ${b.trades} trades in this session · about ${b.per_day} signals/day</div>
+    <div class=sub style="margin-top:4px">Open <b>${esc(b.pair)}</b> (not OTC) in IQ Option, set <b>${b.expiry} min</b>, and trade only when the signal fires.</div></div>`;
+    $('useNow').onclick=()=>choose([b.pair],+b.expiry,null);}
+  else{let nx=null;for(let k=1;k<=4&&!nx;k++){const s=SES[(SES.indexOf(cur)+k)%4],bb=bestIn(best.sessions[s[0]]||{});if(bb)nx={s,bb};}
+    $('bnow').innerHTML=`<div class="now none"><div class=lbl>Right now · ${cur[3]}</div>
+    <div class=big2 style="font-size:19px">No pair passed in this session</div>
+    <div class=sub>${nx?`Next good time: <b>${nx.s[3]}</b> from <b>${lt(nx.s[1])}</b> (in ${fmtM(minsTo(nx.s[1]))}) — ${esc(nx.bb.pair)} ${nx.bb.expiry} min`:'No session has a passing pair. Nothing is recommended.'}</div></div>`;}
+  $('bses').innerHTML=SES.map(s=>{const bb=bestIn(best.sessions[s[0]]||{});
+    return `<div class="sesr ${s===cur?'cur':''}"><span><b>${s[3]}</b>${s===cur?' <span class="tag t">now</span>':''}</span>
+      <span class=sub>${lt(s[1])} – ${lt(s[2])}</span>
+      <span style="text-align:right">${bb?`<b class=g>✓ ${esc(bb.pair)}</b> <span class=sub>${bb.expiry}m · ${(bb.win_rate*100).toFixed(0)}%</span>`:'<span class=sub>none</span>'}</span></div>`;}).join('');}
+setInterval(renderNow,30000);
+function renderBest(){if(!best){return;}$('bestCard').classList.remove('hidden');renderNow();
   if(best.error){$('exps').innerHTML='';$('blist').innerHTML=`<div class=empty>${esc(best.error)}</div>`;return;}
   const SN={'Asia / late':'Asia','London':'London','London-New York overlap':'Overlap','New York':'New York'};
-  $('bmSes').textContent='This session'+(best.session?' ('+(SN[best.session]||best.session)+')':'');
-  const m=bmode==='all'?best.all:best.session_rank;
+  $('bmSes').textContent='This session ('+sessNow()[3].split('–')[0].replace(' overlap','')+')';
+  const m=bmode==='all'?best.all:(best.sessions?best.sessions[sessNow()[0]]:best.session_rank);
   if(bexp===null){bexp=(sel&&sel.expiry)||best.expiries.find(e=>(m[e]||[])[0]&&m[e][0].recommended)||best.expiries[0];}
   $('livesel').innerHTML=sel?`Live now: <b>${sel.assets.map(esc).join(', ')}</b> · <b>${sel.expiry} min</b>`:'';
   $('exps').innerHTML=best.expiries.map(e=>{const t=(m[e]||[])[0],ok=t&&t.recommended;
