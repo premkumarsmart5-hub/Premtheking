@@ -183,11 +183,6 @@ def cmd_live_rule(a):
     src = data.IQOptionSource(account=a.account).connect()
     log = Path("rule_signals_log.jsonl")
     tracker = Tracker(a.tf, "results_log.jsonl", a.payout)
-    publish = None
-    if a.dashboard:
-        from otcagent import dashboard
-        dashboard.serve(a.host, a.port)
-        publish = dashboard.publish
 
     def on_signal(sig):
         with log.open("a") as fh:
@@ -205,10 +200,16 @@ def cmd_live_rule(a):
     if a.asset.lower() == "auto":
         assets = sorted(verified)
         if not assets:
-            raise SystemExit(f"--asset auto: no pair passed for {a.strategy} at {expiry} min. "
-                             f"See: python main.py best --expiry {expiry} --strategy {a.strategy}")
+            raise SystemExit(f"--asset auto: no pair passed for {a.strategy} at {expiry} min, so nothing "
+                             f"was started (no dashboard).\n  Try another expiry: python main.py best "
+                             f"--expiry 2 --strategy {a.strategy}")
     else:
         assets = REAL_SCAN if a.asset.lower() == "all" else [x.strip() for x in a.asset.split(",")]
+    publish = None
+    if a.dashboard:
+        from otcagent import dashboard
+        dashboard.serve(a.host, a.port)
+        publish = dashboard.publish
     print(f"Live rule '{a.strategy}' on {', '.join(assets)}, {a.tf}-min candles, expiry {expiry} min.\n"
           f"  Passed the backtest (tested): {', '.join(v for v in assets if v in verified) or 'none of these'}"
           f" - every other pair is UNVERIFIED.\n"
