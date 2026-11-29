@@ -189,4 +189,4 @@ def market_closed_text(asset):
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc).strftime("%a %H:%M UTC")
     return (f"{asset}: market closed (now {now}). Real forex reopens Sunday 22:00 UTC "
-            "= Monday 3:30 AM India time. Signals start automatically.")
+            "(Monday 2:00 AM in the UAE). Signals start automatically.")

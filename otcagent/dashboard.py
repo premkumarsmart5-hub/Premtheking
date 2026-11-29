@@ -141,8 +141,8 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
   <div class=moon>🌙</div>
   <h2 style="margin-top:12px">Market closed</h2>
   <div class=count id=reopen>--:--:--</div>
-  <div class=sub>until real forex reopens (Sunday 22:00 UTC · Monday 3:30 AM India)</div>
-  <div class=sub style="margin-top:10px">Signals start automatically. Best hours: 5:30–9:30 PM India time.</div>
+  <div class=sub id=reopenAt>until real forex reopens</div>
+  <div class=sub style="margin-top:10px" id=bestHours>Signals start automatically.</div>
 </div>
 
 <div id=liveView class=hidden>
@@ -193,6 +193,11 @@ function tick(){const now=Date.now()/1000,p=tf*60,left=Math.ceil(p-(now%p));
   let s=Math.max(0,(open-d)/1000|0);const hh=s/3600|0,mm=(s%3600)/60|0,ss=s%60;
   $('reopen').textContent=(hh>=24?Math.floor(hh/24)+'d ':'')+String(hh%24).padStart(2,'0')+':'+String(mm).padStart(2,'0')+':'+String(ss).padStart(2,'0');}
 setInterval(tick,1000);tick();
+(function(){const o=new Date();const day=o.getUTCDay();const add=(7-day)%7;o.setUTCDate(o.getUTCDate()+add);o.setUTCHours(22,0,0,0);
+  const f=d=>d.toLocaleString([],{weekday:'long',hour:'numeric',minute:'2-digit'});
+  const t=h=>{const d=new Date();d.setUTCHours(h,0,0,0);return d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});};
+  $('reopenAt').textContent='until real forex reopens: '+f(o)+' your time (Sunday 22:00 UTC)';
+  $('bestHours').textContent='Signals start automatically. Busiest hours (London–New York overlap): '+t(12)+' – '+t(16)+' your time.';})();
 function esc(x){return String(x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function render(d){
   if(!d){$('sub').textContent='waiting for the first candle…';return;}
