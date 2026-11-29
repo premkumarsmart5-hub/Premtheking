@@ -116,49 +116,70 @@ def run_live(source, asset, bundle, on_signal=print, lookback=400):
             print(f"live error: {e}")
 
 
-def run_rule_live(source, asset, rule_fn, tf, expiry, on_signal, lookback=400,
-                  tracker=None, tag="rule", publish=None):
-    """Live signals from a rule-based strategy (see strategies.py), auto-scored."""
+def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
+                  tracker=None, tag="rule", publish=None, verified=()):
+    """Live signals from a rule-based strategy on one or more pairs, auto-scored.
+    `verified` = pairs where this rule passed the backtest (shown as 'tested')."""
+    if isinstance(assets, str):
+        assets = [assets]
     sec = 60 * tf
     while True:
         time.sleep(sec - (time.time() % sec) + 1.0)
-        try:
-            df = source.candles(asset, lookback, size=sec)
-            if len(df) and df.index[-1].timestamp() > time.time() - sec:
-                df = df.iloc[:-1]
-            if not len(df) or df.index[-1].timestamp() < time.time() - 3 * sec:
-                print(f"{asset}: market closed / no fresh candles - no signals", flush=True)
-                if publish:
-                    publish({"status": market_closed_text(asset)})
-                continue
-            if tracker:
-                for line in tracker.update(df, asset):
-                    print(line, flush=True)
-            s = int(rule_fn(df).iloc[-1])
-            stamp = df.index[-1]
-            price = float(df["close"].iloc[-1])
-            action = "CALL" if s > 0 else "PUT" if s < 0 else "NO TRADE"
+        pairs, fired, closed = [], [], 0
+        for asset in assets:
+            try:
+                df = source.candles(asset, lookback, size=sec)
+                if len(df) and df.index[-1].timestamp() > time.time() - sec:
+                    df = df.iloc[:-1]
+                if not len(df) or df.index[-1].timestamp() < time.time() - 3 * sec:
+                    closed += 1
+                    pairs.append({"asset": asset, "price": None, "action": "CLOSED",
+                                  "verified": asset in verified})
+                    continue
+                if tracker:
+                    for line in tracker.update(df, asset):
+                        print(line, flush=True)
+                sgn = int(rule_fn(df).iloc[-1])
+                stamp = df.index[-1]
+                price = float(df["close"].iloc[-1])
+                action = "CALL" if sgn > 0 else "PUT" if sgn < 0 else "NO TRADE"
+                pairs.append({"asset": asset, "price": price, "candle_time": str(stamp),
+                              "action": action, "verified": asset in verified})
+                if sgn == 0:
+                    continue
+                mark = "tested" if asset in verified else "UNVERIFIED"
+                arrow = "▲" if sgn > 0 else "▼"
+                print(f"\a[{stamp}] {asset} @ {price:.5f}  {arrow} {action}  expiry {expiry} min  ({mark})"
+                      f"   <- place it on your DEMO now", flush=True)
+                fired.append(pairs[-1])
+                if tracker:
+                    tracker.add(f"{tag} {asset}", asset, stamp, price, action, expiry)
+                on_signal({"asset": asset, "candle_time": str(stamp), "price": price, "action": action,
+                           "expiry_min": expiry, "verified": asset in verified,
+                           "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+            except Exception as e:  # keep running through network hiccups
+                print(f"live error ({asset}): {e}", flush=True)
+        if closed == len(assets):
+            print(f"{', '.join(assets)}: market closed / no fresh candles - no signals", flush=True)
             if publish:
-                publish({"asset": asset, "candle_time": str(stamp), "price": price, "breakeven": 0.5556,
-                         "patterns": [], "indicators": {"strategy": tag},
-                         "tf": tf, **(tracker.snapshot() if tracker else {}),
-                         "signals": {f"{expiry}m": {"action": action, "lean": action, "confidence": 1.0 if s else 0.0,
-                                                     "reason": "rule fired" if s else "waiting for setup",
-                                                     "backtest_win_rate": None, "backtest_trades": 0}}})
-            if s == 0:
-                print(f"[{stamp}] {asset} @ {price:.5f}  · no signal", flush=True)
-                continue
-            arrow = "▲" if s > 0 else "▼"
-            print(f"\a[{stamp}] {asset} @ {price:.5f}  {arrow} {action}  expiry {expiry} min"
-                  f"   <- place it on your DEMO now", flush=True)
-            if tracker:
-                tracker.add(tag, asset, stamp, price, action, expiry)
-            on_signal({"asset": asset, "candle_time": str(stamp), "price": price,
-                       "action": action, "expiry_min": expiry,
-                       "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
-        except Exception as e:  # keep running through network hiccups
-            print(f"live error: {e}", flush=True)
-
+                publish({"status": market_closed_text(assets[0] if len(assets) == 1 else "Forex")})
+            continue
+        live = [p for p in pairs if p.get("price") is not None]
+        if not fired:
+            print(f"[{live[0]['candle_time'][11:16]} UTC] no signal on "
+                  f"{len(live)} pair{'s' if len(live) != 1 else ''}", flush=True)
+        if publish:
+            focus = sorted(fired, key=lambda p: not p["verified"])[0] if fired else live[0]
+            act = focus["action"]
+            publish({"asset": focus["asset"], "candle_time": focus["candle_time"], "price": focus["price"],
+                     "breakeven": 0.5556, "patterns": [], "tf": tf, "pairs": pairs,
+                     "indicators": {"strategy": tag}, **(tracker.snapshot() if tracker else {}),
+                     "verified": list(verified),
+                     "signals": {f"{expiry}m": {
+                         "action": act, "lean": act, "confidence": 1.0 if fired else 0.0,
+                         "reason": ("rule fired" + ("" if focus["verified"] else " · UNVERIFIED pair"))
+                         if fired else f"waiting for setup on {len(live)} pairs",
+                         "backtest_win_rate": None, "backtest_trades": 0}}})
 
 
 def market_closed_text(asset):

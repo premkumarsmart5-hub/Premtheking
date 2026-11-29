@@ -192,12 +192,27 @@ def cmd_live_rule(a):
         with log.open("a") as fh:
             fh.write(json.dumps(sig) + "\n")
 
-    print(f"Live rule '{a.strategy}' on {a.asset}, {a.tf}-min candles, expiry {expiry} min.\n"
+    assets = REAL_SCAN if a.asset.lower() == "all" else [x.strip() for x in a.asset.split(",")]
+    verified = rule_verified_pairs(a.strategy, expiry, a.tf)
+    print(f"Live rule '{a.strategy}' on {', '.join(assets)}, {a.tf}-min candles, expiry {expiry} min.\n"
+          f"  Passed the backtest (tested): {', '.join(v for v in assets if v in verified) or 'none of these'}"
+          f" - every other pair is UNVERIFIED.\n"
           f"  {desc}\n  PRACTICE account only. Ctrl+C to stop.\n"
           f"  Each signal is scored automatically at expiry (WIN/LOSS + running score); "
           f"results go to results_log.jsonl")
-    run_rule_live(src, a.asset, fn, a.tf, expiry, on_signal, tracker=tracker,
-                  tag=f"{a.strategy} {expiry}m", publish=publish)
+    run_rule_live(src, assets, fn, a.tf, expiry, on_signal, tracker=tracker,
+                  tag=f"{a.strategy} {expiry}m", publish=publish, verified=verified)
+
+
+def rule_verified_pairs(strategy, expiry, tf):
+    """Pairs where `strategy` passed the backtest at this expiry (from strategy_results_<tf>m.csv)."""
+    import pandas as pd
+    f = Path(f"strategy_results_{tf}m.csv")
+    if not f.exists():
+        return set()
+    r_ = pd.read_csv(f)
+    ok = r_[(r_["strategy"] == strategy) & (r_["expiry"] == f"{expiry}m") & (r_["pass"].astype(str) == "True")]
+    return set(ok["asset"])
 
 
 def cmd_strategy(a):
@@ -246,7 +261,13 @@ def cmd_strategy(a):
             for r_ in test_strategy(df_t, sig_t, horizons, a.tf, a.payout, exam_frac=exam):
                 rows.append({"strategy": name, "asset": asset, **r_})
     res = pd.DataFrame(rows)
-    res.to_csv(f"strategy_results_{a.tf}m.csv", index=False)
+    out_csv = Path(f"strategy_results_{a.tf}m.csv")
+    if out_csv.exists() and since is None:  # keep results of other strategies (used for 'tested' labels)
+        old = pd.read_csv(out_csv)
+        old = old[~old["strategy"].isin(names)]
+        pd.concat([old, res], ignore_index=True).to_csv(out_csv, index=False)
+    elif since is None:
+        res.to_csv(out_csv, index=False)
     print(f"\n{'strategy':<22}{'exp':>4}{'trades':>8}{'win%':>7}{'pass':>5}")
     for (name, exp), g in res.groupby(["strategy", "expiry"], sort=False):
         n, w = g["trades"].sum(), g["wins"].sum()
@@ -398,7 +419,8 @@ def main():
     lv.add_argument("--dashboard", action="store_true")
     lv.add_argument("--host", default="127.0.0.1")
     lv.add_argument("--port", type=int, default=8080)
-    lv.add_argument("--strategy", help="run a rule from 'strategy --list' instead of the AI model")
+    lv.add_argument("--strategy", help="run a rule from 'strategy --list' instead of the AI model; "
+                    "--asset can then be a comma list or 'all'")
     lv.add_argument("--expiry", type=int, help="expiry in minutes to show with rule signals")
     lv.add_argument("--payout", type=float, default=0.80, help="for the live score in stakes")
     sc = sub.add_parser("scan", help="collect + test many OTC assets, list the ones with an edge")

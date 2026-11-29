@@ -97,6 +97,15 @@ padding:10px 12px;animation:slide .45s ease both;font-size:13.5px}
 background:linear-gradient(90deg,#60a5fa,#a78bfa);-webkit-background-clip:text;background-clip:text;color:transparent}
 .empty{color:var(--mut);font-size:13px;text-align:center;padding:8px}
 .btn{background:var(--card2);border:1px solid var(--line);color:var(--txt);border-radius:99px;padding:6px 12px;font-size:12px}
+.mw{display:flex;flex-direction:column;gap:6px}
+.mwr{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:10px;background:var(--card2);border-radius:12px;padding:9px 12px;font-size:13.5px;transition:background .4s}
+.mwr.CALL{background:#22c55e1f;box-shadow:inset 3px 0 0 var(--call)}.mwr.PUT{background:#ef44441f;box-shadow:inset 3px 0 0 var(--put)}
+.mwr .px{font-variant-numeric:tabular-nums;color:var(--mut)}
+.tag{font-size:10.5px;padding:2px 7px;border-radius:99px;margin-left:6px;vertical-align:middle}
+.tag.t{background:#22c55e22;color:var(--call)}.tag.u{background:#f59e0b1f;color:var(--warn)}
+.st{font-weight:800;font-size:12.5px;white-space:nowrap}
+table.sc{width:100%;border-collapse:collapse;font-size:13px}
+table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
 .foot{color:#f59e0bcc;font-size:12px;text-align:center;margin-top:8px}
 .hidden{display:none}
 </style></head><body>
@@ -124,10 +133,11 @@ background:linear-gradient(90deg,#60a5fa,#a78bfa);-webkit-background-clip:text;b
     </div>
   </div>
   <div class=card><h2>Signal</h2><div class=sig id=sig></div></div>
+  <div class="card hidden" id=mwCard><h2>Market watch</h2><div class=mw id=mw></div></div>
   <div class=card><h2>Live score <button class=btn id=snd style="float:right">🔔 enable sound</button></h2>
     <div id=score class=empty>No finished signals yet — every signal is scored automatically at expiry.</div></div>
   <div class=card><h2>Recent results</h2><div class=feed id=feed><div class=empty>Results appear here.</div></div></div>
-  <div class=card><h2>Analysis</h2><div class=chips id=chips></div><div class=kv id=kv></div></div>
+  <div class=card id=anCard><h2>Analysis</h2><div class=chips id=chips></div><div class=kv id=kv></div></div>
 </div>
 <div class=foot>Demo account only · signals are probabilities, not guarantees</div>
 
@@ -139,9 +149,9 @@ $('snd').onclick=()=>{sound=!sound;$('snd').textContent=sound?'🔔 sound on':'�
 function beep(up){if(!sound||!actx)return;const o=actx.createOscillator(),g=actx.createGain();
   o.frequency.value=up?880:440;o.connect(g);g.connect(actx.destination);g.gain.setValueAtTime(.25,actx.currentTime);
   g.gain.exponentialRampToValueAtTime(.001,actx.currentTime+.6);o.start();o.stop(actx.currentTime+.6);}
-function alertSig(a,exp){const up=a==='CALL';const f=$('flash');f.style.background=up?'#22c55e':'#ef4444';
+function alertSig(a,exp,asset){const up=a==='CALL';const f=$('flash');f.style.background=up?'#22c55e':'#ef4444';
   f.classList.remove('go');void f.offsetWidth;f.classList.add('go');
-  const t=$('toast');t.textContent=(up?'▲ CALL ':'▼ PUT ')+exp+' — place it on your demo';
+  const t=$('toast');t.textContent=(asset?asset+' ':'')+(up?'▲ CALL ':'▼ PUT ')+exp+' — place it on your demo';
   t.style.background=up?'#16a34a':'#dc2626';t.classList.add('show');setTimeout(()=>t.classList.remove('show'),4500);
   if(navigator.vibrate)navigator.vibrate([200,80,200]);beep(up);}
 function tick(){const now=Date.now()/1000,p=tf*60,left=Math.ceil(p-(now%p));
@@ -170,10 +180,27 @@ function render(d){
     h+=`<div class="s ${c}"><div class=exp>${esc(k)} expiry</div><div class=act>${arrow}${c==='NO'?'NO TRADE':c}</div>
       <div class=why>${esc(v.reason||'')}</div>${v.confidence&&v.confidence<1?`<div class=bar><i style="width:${conf}%"></i></div>
       <div class=why style="margin-top:4px">AI lean ${esc(v.lean)} ${conf}%</div>`:''}</div>`;
-    const key=d.candle_time+k+v.action;if((c==='CALL'||c==='PUT')&&key!==lastKey){lastKey=key;alertSig(c,k);}}
+    const key=d.candle_time+k+v.action;if((c==='CALL'||c==='PUT')&&key!==lastKey){lastKey=key;alertSig(c,k,d.pairs?d.asset:'');}}
   $('sig').innerHTML=h;
+  const ver=new Set(d.verified||[]);
+  if(d.pairs&&d.pairs.length>1){$('mwCard').classList.remove('hidden');
+    $('mw').innerHTML=d.pairs.map(p=>{const a=p.action==='NO TRADE'?'':p.action;
+      const st=p.action==='CALL'?'<span class="st g">▲ CALL</span>':p.action==='PUT'?'<span class="st r">▼ PUT</span>':
+        p.action==='CLOSED'?'<span class=st style="color:var(--mut)">closed</span>':'<span class=st style="color:#5d6679">waiting</span>';
+      return `<div class="mwr ${a}"><span><b>${esc(p.asset)}</b><span class="tag ${p.verified?'t':'u'}">${p.verified?'✓ tested':'unverified'}</span></span>
+        <span class=px>${p.price?p.price.toFixed(5):'—'}</span>${st}</div>`;}).join('');}
   const sc=d.score||{};const tags=Object.keys(sc);
-  if(tags.length){$('score').className='';$('score').innerHTML=tags.map(t=>{const s=sc[t],wr=Math.round(s.win_rate*100);
+  if(tags.length>2){$('score').className='';
+    const tot=tags.reduce((o,t)=>{o.w+=sc[t].wins;o.l+=sc[t].losses;o.p+=sc[t].profit;return o},{w:0,l:0,p:0});
+    const rows=tags.map(t=>{const s=sc[t],pair=t.split(' ').pop(),wr=Math.round(s.win_rate*100);
+      return {pair,s,wr,v:ver.has(pair)}}).sort((x,y)=>(y.v-x.v)||((y.s.wins+y.s.losses)-(x.s.wins+x.s.losses)));
+    $('score').innerHTML=`<table class=sc><tr style="color:var(--mut)"><td>pair</td><td>W-L</td><td>win %</td><td>stakes</td></tr>`+
+      rows.map(o=>`<tr><td><b>${esc(o.pair)}</b><span class="tag ${o.v?'t':'u'}">${o.v?'✓':'?'}</span></td><td>${o.s.wins}-${o.s.losses}</td>
+      <td class=${o.s.win_rate>=0.556?'g':o.s.win_rate<0.5?'r':''}>${o.wr}%</td><td class=${o.s.profit>=0?'g':'r'}>${o.s.profit>=0?'+':''}${o.s.profit.toFixed(2)}</td></tr>`).join('')+
+      `<tr><td><b>all pairs</b></td><td>${tot.w}-${tot.l}</td><td>${tot.w+tot.l?Math.round(100*tot.w/(tot.w+tot.l)):0}%</td>
+      <td class=${tot.p>=0?'g':'r'}>${tot.p>=0?'+':''}${tot.p.toFixed(2)}</td></tr></table>
+      <div class=sub style="margin-top:8px">break-even 55.6% · ✓ = passed the backtest · ? = unverified${d.pending?` · ${d.pending} open`:''}</div>`;}
+  else if(tags.length){$('score').className='';$('score').innerHTML=tags.map(t=>{const s=sc[t],wr=Math.round(s.win_rate*100);
     const col=s.win_rate>=0.556?'g':s.win_rate<0.5?'r':'';
     return `<div class=score style="margin-bottom:10px"><div class=ring style="width:74px;height:74px"><svg width=74 height=74>
       <circle class=bg cx=37 cy=37 r=31 fill=none stroke-width=7 /><circle cx=37 cy=37 r=31 fill=none stroke-width=7
@@ -183,7 +210,7 @@ function render(d){
       <div class=stat><b class=${s.profit>=0?'g':'r'}>${s.profit>=0?'+':''}${s.profit.toFixed(2)}</b><span>stakes</span></div></div></div>
       <div class=sub>${esc(t)} · break-even 55.6% · ${s.wins+s.losses} scored${d.pending?` · ${d.pending} open`:''}</div>`}).join('');}
   const res=d.results||[];if(res.length){const k=JSON.stringify(res[0]);if(k!==lastRes){lastRes=k;
-    $('feed').innerHTML=res.map(r=>`<div class=row><span><b class=${r.action==='CALL'?'g':'r'}>${r.action==='CALL'?'▲':'▼'} ${r.action}</b>
+    $('feed').innerHTML=res.map(r=>`<div class=row><span>${r.asset&&d.pairs?`<b>${esc(r.asset)}</b> `:''}<b class=${r.action==='CALL'?'g':'r'}>${r.action==='CALL'?'▲':'▼'} ${r.action}</b>
       <span class=sub> ${esc(r.time.slice(11,16))} · ${r.expiry}m · ${r.entry.toFixed(5)}→${r.close.toFixed(5)}</span></span>
       <span class="badge ${r.result}">${r.result==='WIN'?'✔ WIN':r.result==='LOSS'?'✘ LOSS':'= TIE'}</span></div>`).join('');}}
   const chips=[];(d.patterns||[]).forEach(p=>chips.push(`<span class="chip ${/bull/.test(p)?'b':/bear/.test(p)?'s':''}">◆ ${esc(p)}</span>`));
@@ -191,7 +218,8 @@ function render(d){
   if(ind.bearish&&ind.bearish!=='-')ind.bearish.split(', ').forEach(x=>chips.push(`<span class="chip s">▼ ${esc(x)}</span>`));
   $('chips').innerHTML=chips.join('')||'<div class=empty>No patterns or indicator signals on this candle.</div>';
   const kv=[['RSI 14',ind.RSI14],['ADX',ind.ADX],['Trend votes',ind['trend votes']],['Reversal votes',ind['reversal votes']]].filter(x=>x[1]!==undefined);
-  $('kv').innerHTML=kv.map(([k,v])=>`<div><span>${k}</span>${esc(v)}</div>`).join('');}
+  $('kv').innerHTML=kv.map(([k,v])=>`<div><span>${k}</span>${esc(v)}</div>`).join('');
+  $('anCard').classList.toggle('hidden',!chips.length&&!kv.length);}
 async function poll(){try{const r=await fetch('/api/latest',{cache:'no-store'});render(await r.json());}
   catch(e){$('dot').className='dot off';$('livetxt').textContent='offline';$('sub').textContent='agent not running? start it in Termux';}}
 poll();setInterval(poll,2000);

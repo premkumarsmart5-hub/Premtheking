@@ -38,7 +38,8 @@ class Tracker:
                     keep.append(p)
                 continue
             close = float(df.loc[target, "close"])
-            diff = close - p["price"]
+            nd = 3 if "JPY" in p["asset"] else 5  # compare at real quote precision
+            diff = round(close, nd) - round(p["price"], nd)
             if diff == 0:
                 res = "TIE"
             elif (diff > 0) == (p["action"] == "CALL"):
@@ -50,7 +51,7 @@ class Tracker:
             mark = {"WIN": "✔ WIN", "LOSS": "✘ LOSS", "TIE": "= TIE"}[res]
             lines.append(f"  {mark}: {p['tag']} {p['action']} @ {p['price']:.5f} -> {close:.5f}"
                          f"  ({p['expiry']} min)   {self.score(p['tag'])}")
-            self.recent.insert(0, {"tag": p["tag"], "action": p["action"], "entry": p["price"],
+            self.recent.insert(0, {"tag": p["tag"], "asset": p["asset"], "action": p["action"], "entry": p["price"],
                                    "close": close, "result": res, "expiry": p["expiry"],
                                    "time": str(target + pd.Timedelta(minutes=self.tf))})
             del self.recent[20:]
