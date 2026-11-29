@@ -119,6 +119,17 @@ python main.py forex-live --asset EURGBP --tf 1 --dashboard                     
 python main.py forex-live --asset EURGBP --tf 1 --show-all                       # + paper-track the AI's lean
 ```
 
+**Which pair is best for my expiry?** Run `best` with your expiry (2, 3, 5, 10 or 15 minutes, or any other number):
+
+```bash
+python main.py best --expiry 5                          # rank all pairs for fade_level at 5 min
+python main.py best --expiry 3 --session now            # only trades in the current session
+python main.py best --expiry 2 --strategy all           # search every strategy (more luck risk)
+python main.py live --strategy fade_level --asset auto --expiry 5 --dashboard   # trade the pairs that passed
+```
+
+Pairs are ranked by a **cautious** win rate (95% confidence), not the raw one, so a lucky 70% on 15 trades never beats a solid 58% on 800. A pair is ✓ recommended only if that cautious win rate beats break-even **and** its newest 20% of candles (final exam) does too. If nothing passes, `best` says so, and `--asset auto` refuses to start. It uses the 1-minute candles already in `data/`. Refresh them with `python main.py scan --market real --days 14`.
+
 **Several pairs at once:** `--asset EURGBP,EURUSD,GBPUSD` or `--asset all` (12 pairs). Each pair is labelled **✓ tested** if the rule passed the backtest on it (read from `strategy_results_1m.csv`) or **unverified**. Each pair gets its own live score, so you can compare them.
 
 `--show-all` also shows the AI's lean whenever its confidence is 55%+, even for expiries that did not pass the backtest. These are marked **(unverified)** and scored separately. Use it to see for yourself how the raw AI does live.

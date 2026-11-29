@@ -9,6 +9,7 @@
   python main.py strategy --name all                      # test classic rules on saved data
   python main.py forex    --tf 1                           # BIG forex agent: train + backtest on all real pairs
   python main.py forex-live --asset EURUSD --dashboard    # live analysis + CALL/PUT
+  python main.py best     --expiry 5                      # which pair works best for this expiry?
   python main.py demo                                      # offline demo, no login needed
 """
 import argparse
@@ -192,8 +193,22 @@ def cmd_live_rule(a):
         with log.open("a") as fh:
             fh.write(json.dumps(sig) + "\n")
 
-    assets = REAL_SCAN if a.asset.lower() == "all" else [x.strip() for x in a.asset.split(",")]
-    verified = rule_verified_pairs(a.strategy, expiry, a.tf)
+    verified = set()
+    if a.tf == 1:
+        from otcagent.ranker import rank_pairs
+        frames = load_real_1m()
+        if frames:
+            rk = rank_pairs(frames, {a.strategy: fn}, expiry, a.payout)
+            verified = set(rk[rk["recommended"]]["pair"])
+    if not verified:
+        verified = rule_verified_pairs(a.strategy, expiry, a.tf)
+    if a.asset.lower() == "auto":
+        assets = sorted(verified)
+        if not assets:
+            raise SystemExit(f"--asset auto: no pair passed for {a.strategy} at {expiry} min. "
+                             f"See: python main.py best --expiry {expiry} --strategy {a.strategy}")
+    else:
+        assets = REAL_SCAN if a.asset.lower() == "all" else [x.strip() for x in a.asset.split(",")]
     print(f"Live rule '{a.strategy}' on {', '.join(assets)}, {a.tf}-min candles, expiry {expiry} min.\n"
           f"  Passed the backtest (tested): {', '.join(v for v in assets if v in verified) or 'none of these'}"
           f" - every other pair is UNVERIFIED.\n"
@@ -202,6 +217,60 @@ def cmd_live_rule(a):
           f"results go to results_log.jsonl")
     run_rule_live(src, assets, fn, a.tf, expiry, on_signal, tracker=tracker,
                   tag=f"{a.strategy} {expiry}m", publish=publish, verified=verified)
+
+
+def load_real_1m(pairs=None):
+    names = pairs or real_pairs_with_data(1)
+    out = {}
+    for p_ in names:
+        try:
+            out[p_] = data.load_csv(paths(p_, 1)[0])
+        except (Exception, SystemExit):
+            pass
+    return out
+
+
+def cmd_best(a):
+    from otcagent.ranker import SESSIONS, current_session, rank_pairs
+    from otcagent.strategies import STRATEGIES
+    frames = load_real_1m()
+    if not frames:
+        raise SystemExit("No 1-min data for real pairs. Run: python main.py scan --market real --days 14")
+    names = list(STRATEGIES) if a.strategy == "all" else [x.strip() for x in a.strategy.split(",")]
+    bad = [n for n in names if n not in STRATEGIES]
+    if bad:
+        raise SystemExit(f"unknown strategy {bad}. See: python main.py strategy --list")
+    session = None
+    if a.session == "now":
+        session = current_session()
+    elif a.session != "all":
+        match = [x for x in SESSIONS if x.lower().startswith(a.session.lower())]
+        if not match:
+            raise SystemExit(f"session must be now, all, or one of: {', '.join(SESSIONS)}")
+        session = match[0]
+    be = 1 / (1 + a.payout)
+    print(f"Ranking {len(frames)} pairs x {len(names)} strateg{'y' if len(names) == 1 else 'ies'} "
+          f"for {a.expiry}-min expiry{f', {session} session only' if session else ''}. Break-even {be:.2%}.")
+    res = rank_pairs(frames, {n: STRATEGIES[n][0] for n in names}, a.expiry, a.payout, session)
+    print(f"\n{'#':>2} {'pair':<7}{'strategy':<17}{'trades':>7}{'/day':>6}{'win%':>7}{'safe%':>7}{'exam%':>7}")
+    for i, r_ in res.head(a.top).iterrows():
+        mark = " ✓" if r_["recommended"] else ""
+        print(f"{i + 1:>2} {r_['pair']:<7}{r_['strategy'][:16]:<17}{r_['trades']:>7}{r_['per_day']:>6.1f}"
+              f"{r_['win_rate']:>7.1%}{r_['wilson_low']:>7.1%}{r_['exam_win_rate']:>7.1%}{mark}")
+    print("(safe% = cautious win rate with 95% confidence; exam% = newest 20% of candles; ✓ = recommended)")
+    good = res[res["recommended"]]
+    if len(names) * len(frames) > 12 and len(good):
+        print(f"\nNote: {len(names) * len(frames)} combinations were searched - re-check picks on NEW data.")
+    if len(good):
+        top = good.iloc[0]
+        pairs_ = ",".join(good[good["strategy"] == top["strategy"]]["pair"])
+        print(f"\nBEST for {a.expiry} min: {top['pair']} with {top['strategy']} "
+              f"({top['win_rate']:.1%} over {top['trades']} trades, final exam {top['exam_win_rate']:.1%})")
+        print(f"Run it live on demo:\n  python main.py live --strategy {top['strategy']} --asset {pairs_} "
+              f"--expiry {a.expiry} --dashboard")
+    else:
+        print(f"\nNO pair passed for {a.expiry} min{f' in the {session} session' if session else ''}. "
+              "Nothing is recommended - the top rows above are most likely luck.")
 
 
 def rule_verified_pairs(strategy, expiry, tf):
@@ -420,7 +489,7 @@ def main():
     lv.add_argument("--host", default="127.0.0.1")
     lv.add_argument("--port", type=int, default=8080)
     lv.add_argument("--strategy", help="run a rule from 'strategy --list' instead of the AI model; "
-                    "--asset can then be a comma list or 'all'")
+                    "--asset can then be a comma list, 'all', or 'auto' (pairs that passed for --expiry)")
     lv.add_argument("--expiry", type=int, help="expiry in minutes to show with rule signals")
     lv.add_argument("--payout", type=float, default=0.80, help="for the live score in stakes")
     sc = sub.add_parser("scan", help="collect + test many OTC assets, list the ones with an edge")
@@ -464,12 +533,20 @@ def main():
     fl.add_argument("--port", type=int, default=8080)
     fl.add_argument("--show-all", type=float, nargs="?", const=0.55, default=None,
                     help="also paper-track the AI lean when confidence >= this (default 0.55)")
+    bs = sub.add_parser("best", help="rank pairs for one expiry and recommend the best (if any)")
+    bs.add_argument("--expiry", type=int, required=True, help="minutes, e.g. 2, 3, 5, 10 or 15")
+    bs.add_argument("--strategy", default="fade_level", help="strategy name(s), comma list, or 'all'")
+    bs.add_argument("--session", default="all",
+                    help="all, now, asia, london, new york, or 'london-new york overlap'")
+    bs.add_argument("--payout", type=float, default=0.80)
+    bs.add_argument("--top", type=int, default=12)
     d = sub.add_parser("demo")
     d.add_argument("--rows", type=int, default=15000)
     d.add_argument("--payout", type=float, default=0.85)
     a = p.parse_args()
     {"collect": cmd_collect, "train": cmd_train, "live": cmd_live, "demo": cmd_demo,
-     "scan": cmd_scan, "strategy": cmd_strategy, "forex": cmd_forex, "forex-live": cmd_forex_live}[a.cmd](a)
+     "scan": cmd_scan, "strategy": cmd_strategy, "forex": cmd_forex, "forex-live": cmd_forex_live,
+     "best": cmd_best}[a.cmd](a)
 
 
 if __name__ == "__main__":
