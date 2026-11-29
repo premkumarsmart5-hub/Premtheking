@@ -6,7 +6,8 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-STATE = {"latest": None, "history": []}
+STATE = {"latest": None, "history": [], "best": None}
+ON_SELECT = None  # set by the live command: fn(assets, expiry) -> (ok, message)
 LOCK = threading.Lock()
 
 PAGE = r"""<!doctype html><html lang=en><head><meta charset=utf-8>
@@ -106,6 +107,20 @@ background:linear-gradient(90deg,#60a5fa,#a78bfa);-webkit-background-clip:text;b
 .st{font-weight:800;font-size:12.5px;white-space:nowrap}
 table.sc{width:100%;border-collapse:collapse;font-size:13px}
 table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+.seg{display:inline-flex;background:var(--card2);border-radius:99px;padding:3px;margin-bottom:10px}
+.seg button{background:none;border:0;color:var(--mut);padding:6px 12px;border-radius:99px;font-size:12.5px}
+.seg button.on{background:linear-gradient(135deg,#3b82f6,#8b5cf6);color:#fff}
+.exps{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:10px}
+.ex{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:8px 2px;text-align:center;cursor:pointer;transition:transform .15s}
+.ex:active{transform:scale(.95)}.ex b{display:block;font-size:15px}.ex span{font-size:10.5px;color:var(--mut)}
+.ex.good{border-color:#22c55e88}.ex.good span{color:var(--call)}
+.ex.on{background:linear-gradient(180deg,#3b82f633,var(--card2));border-color:#60a5fa}
+.br{display:grid;grid-template-columns:1.2fr .8fr .8fr .8fr auto;gap:6px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line);font-size:13px;animation:slide .35s ease both}
+.br .n{font-variant-numeric:tabular-nums;text-align:right}
+.use{background:var(--card2);border:1px solid var(--line);color:var(--txt);border-radius:99px;padding:5px 10px;font-size:12px}
+.use.rec{background:linear-gradient(135deg,#16a34a,#22c55e);border:0;color:#fff;font-weight:700}
+.use.cur{background:none;border-color:#60a5fa;color:#60a5fa}
+.livesel{font-size:12.5px;color:var(--mut);margin-bottom:8px}.livesel b{color:var(--txt)}
 .foot{color:#f59e0bcc;font-size:12px;text-align:center;margin-top:8px}
 .hidden{display:none}
 </style></head><body>
@@ -134,11 +149,16 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
   </div>
   <div class=card><h2>Signal</h2><div class=sig id=sig></div></div>
   <div class="card hidden" id=mwCard><h2>Market watch</h2><div class=mw id=mw></div></div>
+
   <div class=card><h2>Live score <button class=btn id=snd style="float:right">🔔 enable sound</button></h2>
     <div id=score class=empty>No finished signals yet — every signal is scored automatically at expiry.</div></div>
   <div class=card><h2>Recent results</h2><div class=feed id=feed><div class=empty>Results appear here.</div></div></div>
   <div class=card id=anCard><h2>Analysis</h2><div class=chips id=chips></div><div class=kv id=kv></div></div>
 </div>
+<div class="card hidden" id=bestCard><h2>Best pair &amp; expiry</h2>
+    <div class=livesel id=livesel></div>
+    <div class=seg><button id=bmAll class=on>All day</button><button id=bmSes>This session</button></div>
+    <div class=exps id=exps></div><div id=blist></div><div class=sub id=bnote style="margin-top:8px"></div></div>
 <div class=foot>Demo account only · signals are probabilities, not guarantees</div>
 
 <script>
@@ -168,6 +188,8 @@ function render(d){
   if(d.status&&!d.signals){$('closedView').classList.remove('hidden');$('liveView').classList.add('hidden');
     $('dot').className='dot off';$('livetxt').textContent='closed';$('sub').textContent=d.status.split('(')[0];return;}
   $('closedView').classList.add('hidden');$('liveView').classList.remove('hidden');
+  if(d.selection){const ns={assets:d.selection.assets,expiry:d.selection.expiry};
+    if(!sel||JSON.stringify(ns)!==JSON.stringify(sel)){sel=ns;renderBest();}}
   $('dot').className='dot';$('livetxt').textContent='LIVE';tf=d.tf||1;
   $('pair').textContent=d.asset;const pe=$('price');pe.textContent=d.price.toFixed(5);
   if(lastPrice!==null){pe.className='price '+(d.price>lastPrice?'up':d.price<lastPrice?'dn':'');}lastPrice=d.price;
@@ -220,6 +242,40 @@ function render(d){
   const kv=[['RSI 14',ind.RSI14],['ADX',ind.ADX],['Trend votes',ind['trend votes']],['Reversal votes',ind['reversal votes']]].filter(x=>x[1]!==undefined);
   $('kv').innerHTML=kv.map(([k,v])=>`<div><span>${k}</span>${esc(v)}</div>`).join('');
   $('anCard').classList.toggle('hidden',!chips.length&&!kv.length);}
+let best=null,bmode='all',bexp=null,sel=null;
+$('bmAll').onclick=()=>{bmode='all';$('bmAll').className='on';$('bmSes').className='';renderBest();};
+$('bmSes').onclick=()=>{bmode='session';$('bmSes').className='on';$('bmAll').className='';renderBest();};
+function note(msg,good){const t=$('toast');t.textContent=msg;t.style.background=good?'#2563eb':'#b45309';
+  t.classList.add('show');setTimeout(()=>t.classList.remove('show'),3500);}
+async function choose(assets,exp,warn){if(warn&&!confirm(warn))return;
+  try{const r=await fetch('/api/select',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({assets,expiry:exp})});const j=await r.json();note(j.message,j.ok);
+    if(j.ok){sel={assets,expiry:exp};renderBest();}}catch(e){note('agent not reachable',false);}}
+function renderBest(){if(!best){return;}$('bestCard').classList.remove('hidden');
+  if(best.error){$('exps').innerHTML='';$('blist').innerHTML=`<div class=empty>${esc(best.error)}</div>`;return;}
+  const SN={'Asia / late':'Asia','London':'London','London-New York overlap':'Overlap','New York':'New York'};
+  $('bmSes').textContent='This session'+(best.session?' ('+(SN[best.session]||best.session)+')':'');
+  const m=bmode==='all'?best.all:best.session_rank;
+  if(bexp===null){bexp=(sel&&sel.expiry)||best.expiries.find(e=>(m[e]||[])[0]&&m[e][0].recommended)||best.expiries[0];}
+  $('livesel').innerHTML=sel?`Live now: <b>${sel.assets.map(esc).join(', ')}</b> · <b>${sel.expiry} min</b>`:'';
+  $('exps').innerHTML=best.expiries.map(e=>{const t=(m[e]||[])[0],ok=t&&t.recommended;
+    return `<div class="ex ${ok?'good':''} ${e==bexp?'on':''}" data-e=${e}><b>${e}m</b><span>${ok?'✓ '+esc(t.pair):'none'}</span></div>`}).join('');
+  document.querySelectorAll('.ex').forEach(x=>x.onclick=()=>{bexp=+x.dataset.e;renderBest();});
+  const rows=(m[bexp]||[]).slice(0,12),recs=rows.filter(r=>r.recommended).map(r=>r.pair);
+  const cur=p=>sel&&sel.expiry==bexp&&sel.assets.includes(p);
+  $('blist').innerHTML=`<div class=br style="color:var(--mut);font-size:11px;animation:none"><span>pair</span><span class=n>win%</span><span class=n>safe%</span><span class=n>exam%</span><span></span></div>`+
+    rows.map(r=>`<div class=br><span><b>${esc(r.pair)}</b>${r.recommended?' <span class="tag t">✓</span>':''}<br><span class=sub>${r.trades} trades</span></span>
+      <span class=n>${(r.win_rate*100).toFixed(1)}</span><span class="n ${r.wilson_low>best.breakeven?'g':''}">${(r.wilson_low*100).toFixed(1)}</span>
+      <span class="n ${r.exam_win_rate>best.breakeven?'g':'r'}">${(r.exam_win_rate*100).toFixed(1)}</span>
+      <button class="use ${cur(r.pair)?'cur':r.recommended?'rec':''}" data-p="${esc(r.pair)}" data-ok=${r.recommended?1:0}>${cur(r.pair)?'live':'Use'}</button></div>`).join('')+
+    (recs.length>1?`<div style="margin-top:10px;text-align:right"><button class="use rec" id=useAll>Use all ✓ (${recs.length})</button></div>`:'');
+  document.querySelectorAll('#blist .use[data-p]').forEach(b=>b.onclick=()=>choose([b.dataset.p],bexp,
+    b.dataset.ok==='1'?null:`${b.dataset.p} did NOT pass the backtest for ${bexp} min. Use it anyway (comparison only)?`));
+  if($('useAll'))$('useAll').onclick=()=>choose(recs,bexp,null);
+  $('bnote').textContent=(recs.length?`✓ = passed (safe% and exam% above ${(best.breakeven*100).toFixed(1)}%).`:
+    `No pair passed for ${bexp} min${bmode==='session'?' in this session':''} - nothing recommended.`)+` Updated ${best.computed_at||''}.`;}
+async function loadBest(){try{const r=await fetch('/api/best',{cache:'no-store'});const b=await r.json();if(b){best=b;renderBest();}}catch(e){}}
+loadBest();setInterval(loadBest,60000);
 async function poll(){try{const r=await fetch('/api/latest',{cache:'no-store'});render(await r.json());}
   catch(e){$('dot').className='dot off';$('livetxt').textContent='offline';$('sub').textContent='agent not running? start it in Termux';}}
 poll();setInterval(poll,2000);
@@ -242,11 +298,32 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             if self.path == "/api/latest":
                 return self._send(200, json.dumps(STATE["latest"]), "application/json")
+            if self.path == "/api/best":
+                return self._send(200, json.dumps(STATE["best"]), "application/json")
             if self.path == "/api/history":
                 return self._send(200, json.dumps(STATE["history"][-100:]), "application/json")
         if self.path in ("/", "/index.html"):
             return self._send(200, PAGE, "text/html; charset=utf-8")
         self._send(404, "not found", "text/plain")
+
+    def do_POST(self):
+        if self.path != "/api/select" or ON_SELECT is None:
+            return self._send(404, json.dumps({"ok": False, "message": "not available"}), "application/json")
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
+            assets = body.get("assets") or []
+            if isinstance(assets, str):
+                assets = [assets]
+            ok, msg = ON_SELECT([str(x) for x in assets][:12], int(body.get("expiry", 0)))
+        except Exception as e:  # noqa: BLE001
+            ok, msg = False, f"bad request: {e}"
+        self._send(200 if ok else 400, json.dumps({"ok": ok, "message": msg}), "application/json")
+
+
+def set_best(best):
+    with LOCK:
+        STATE["best"] = best
 
 
 def publish(signal: dict):

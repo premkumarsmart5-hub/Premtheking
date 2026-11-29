@@ -53,3 +53,24 @@ def rank_pairs(frames: dict, strategies: dict, expiry_min: int, payout: float = 
     if len(res):
         res = res.sort_values(["recommended", "wilson_low"], ascending=[False, False]).reset_index(drop=True)
     return res
+
+
+def best_matrix(frames: dict, strategy: str, fn, expiries=(2, 3, 5, 10, 15), payout: float = 0.80,
+                session: str = None) -> dict:
+    """{expiry: [rows sorted best first]} for the app's 'Best pair & expiry' panel."""
+    out = {}
+    for e in expiries:
+        res = rank_pairs(frames, {strategy: fn}, e, payout, session)
+        out[str(e)] = [{k: _plain(v) for k, v in row.items() if k != "strategy"}
+                       for row in res.to_dict("records")]
+    return out
+
+
+def _plain(v):
+    if isinstance(v, (bool, np.bool_)):
+        return bool(v)
+    if isinstance(v, (int, np.integer)):
+        return int(v)
+    if isinstance(v, (float, np.floating)):
+        return round(float(v), 4)
+    return v

@@ -117,7 +117,7 @@ def run_live(source, asset, bundle, on_signal=print, lookback=400):
 
 
 def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
-                  tracker=None, tag="rule", publish=None, verified=()):
+                  tracker=None, tag="rule", publish=None, verified=(), control=None):
     """Live signals from a rule-based strategy on one or more pairs, auto-scored.
     `verified` = pairs where this rule passed the backtest (shown as 'tested')."""
     if isinstance(assets, str):
@@ -125,6 +125,8 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
     sec = 60 * tf
     while True:
         time.sleep(sec - (time.time() % sec) + 1.0)
+        if control:  # the app may have switched pair / expiry
+            assets, expiry, verified = list(control["assets"]), control["expiry"], set(control["verified"])
         pairs, fired, closed = [], [], 0
         for asset in assets:
             try:
@@ -153,7 +155,7 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                       f"   <- place it on your DEMO now", flush=True)
                 fired.append(pairs[-1])
                 if tracker:
-                    tracker.add(f"{tag} {asset}", asset, stamp, price, action, expiry)
+                    tracker.add(f"{tag} {expiry}m {asset}", asset, stamp, price, action, expiry)
                 on_signal({"asset": asset, "candle_time": str(stamp), "price": price, "action": action,
                            "expiry_min": expiry, "verified": asset in verified,
                            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
@@ -173,7 +175,8 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
             act = focus["action"]
             publish({"asset": focus["asset"], "candle_time": focus["candle_time"], "price": focus["price"],
                      "breakeven": 0.5556, "patterns": [], "tf": tf, "pairs": pairs,
-                     "indicators": {"strategy": tag}, **(tracker.snapshot() if tracker else {}),
+                     "indicators": {"strategy": f"{tag} {expiry}m"}, **(tracker.snapshot() if tracker else {}),
+                     "selection": {"assets": assets, "expiry": expiry, "strategy": tag},
                      "verified": list(verified),
                      "signals": {f"{expiry}m": {
                          "action": act, "lean": act, "confidence": 1.0 if fired else 0.0,

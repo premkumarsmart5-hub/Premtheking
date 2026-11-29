@@ -205,11 +205,14 @@ def cmd_live_rule(a):
                              f"--expiry 2 --strategy {a.strategy}")
     else:
         assets = REAL_SCAN if a.asset.lower() == "all" else [x.strip() for x in a.asset.split(",")]
+    control = {"assets": list(assets), "expiry": expiry, "verified": set(verified)}
     publish = None
     if a.dashboard:
         from otcagent import dashboard
         dashboard.serve(a.host, a.port)
         publish = dashboard.publish
+        if a.tf == 1:
+            start_best_panel(dashboard, a.strategy, fn, a.payout, control)
     print(f"Live rule '{a.strategy}' on {', '.join(assets)}, {a.tf}-min candles, expiry {expiry} min.\n"
           f"  Passed the backtest (tested): {', '.join(v for v in assets if v in verified) or 'none of these'}"
           f" - every other pair is UNVERIFIED.\n"
@@ -217,7 +220,52 @@ def cmd_live_rule(a):
           f"  Each signal is scored automatically at expiry (WIN/LOSS + running score); "
           f"results go to results_log.jsonl")
     run_rule_live(src, assets, fn, a.tf, expiry, on_signal, tracker=tracker,
-                  tag=f"{a.strategy} {expiry}m", publish=publish, verified=verified)
+                  tag=a.strategy, publish=publish, verified=verified, control=control)
+
+
+def start_best_panel(dashboard, strategy, fn, payout, control, expiries=(2, 3, 5, 10, 15)):
+    """Fill the app's 'Best pair & expiry' panel (all day + current session, refreshed every
+    30 min) and let the app switch the live pair/expiry."""
+    import threading
+    import time as _t
+    from otcagent.ranker import best_matrix, current_session
+    state = {"all": {}}
+
+    def compute():
+        while True:
+            try:
+                frames = load_real_1m()
+                if not frames:
+                    dashboard.set_best({"error": "No 1-min data for real pairs yet. Run: "
+                                                 "python main.py scan --market real --days 14"})
+                else:
+                    sess = current_session()
+                    allm = best_matrix(frames, strategy, fn, expiries, payout)
+                    state["all"] = allm
+                    dashboard.set_best({
+                        "strategy": strategy, "expiries": list(expiries), "breakeven": 1 / (1 + payout),
+                        "all": allm, "session": sess,
+                        "session_rank": best_matrix(frames, strategy, fn, expiries, payout, sess),
+                        "pairs": sorted(frames), "computed_at": _t.strftime("%H:%M UTC", _t.gmtime())})
+            except Exception as e:  # noqa: BLE001
+                dashboard.set_best({"error": f"ranking failed: {e}"})
+            _t.sleep(1800)
+
+    def on_select(assets, expiry):
+        if not 1 <= expiry <= 60:
+            return False, "expiry must be 1-60 minutes"
+        assets = [x for x in assets if x in REAL_SCAN]
+        if not assets:
+            return False, "choose at least one real pair"
+        rows = state["all"].get(str(expiry), [])
+        ok_pairs = {r_["pair"] for r_ in rows if r_["recommended"]}
+        control.update(assets=assets, expiry=expiry, verified=ok_pairs)
+        print(f"App switched live signals to {', '.join(assets)} at {expiry} min "
+              f"(tested: {', '.join(sorted(ok_pairs & set(assets))) or 'none'}).", flush=True)
+        return True, f"Now watching {', '.join(assets)} at {expiry} min - from the next candle."
+
+    dashboard.ON_SELECT = on_select
+    threading.Thread(target=compute, daemon=True).start()
 
 
 def load_real_1m(pairs=None):
