@@ -4,3 +4,8 @@ __pycache__/
 data/*.csv
 models/*.pkl
 signals_log.jsonl
+results_log.jsonl
+rule_signals_log.jsonl
+forex_signals_log.jsonl
+scan_results*.csv
+strategy_results*.csv
