@@ -146,6 +146,12 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
 .bigbtn.g{background:linear-gradient(135deg,#16a34a,#22c55e)}.bigbtn.s{background:var(--card2);color:var(--mut);border:1px solid var(--line);flex:none;padding:12px 14px}
 .tot{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:12px 0 6px}
 .tot div{background:var(--card2);border-radius:12px;padding:8px 4px;text-align:center}.tot b{display:block;font-size:17px}.tot span{font-size:10.5px;color:var(--mut)}
+.grps{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.grp{background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:14px 10px;text-align:center;cursor:pointer;transition:all .2s;user-select:none}
+.grp .gi{font-size:26px}.grp b{display:block;font-size:14px;margin-top:4px}.grp span{font-size:11px;color:var(--mut)}
+.grp.on{background:linear-gradient(135deg,#1d4ed8,#6d28d9);border-color:transparent;box-shadow:0 6px 20px #4f46e566;transform:translateY(-2px)}
+.grp.on span{color:#dbeafe}
+.adv{margin-top:14px}.adv summary{color:var(--mut);font-size:12.5px;cursor:pointer}
 .foot{color:#f59e0bcc;font-size:12px;text-align:center;margin-top:8px}
 .hidden{display:none}
 </style></head><body>
@@ -190,10 +196,19 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
     <h2>Rank pairs by expiry</h2>
     <div class=seg><button id=bmAll class=on>All day</button><button id=bmSes>This session</button></div>
     <div class=exps id=exps></div><div id=blist></div><div class=sub id=bnote style="margin-top:8px"></div></div>
-<div class="card" id=bldCard><h2>Signal builder</h2>
-  <div class=sub>Pick the analyses you want. <b>Any</b> = most signals, <b>All</b> = strictest. Backtest first, then use live.</div>
-  <button class=bigbtn id=bFind style="width:100%;margin-top:12px">🔎 Find best combinations for me</button>
+<div class="card" id=bldCard><h2>Find the best signals</h2>
+  <div class=sub>Choose what to search. Leave everything off to keep the normal rule running.</div>
+  <div class=grps id=grps>
+    <div class=grp data-g=patterns><div class=gi>🕯</div><b>Patterns</b><span>candlestick groups</span></div>
+    <div class=grp data-g=triggers><div class=gi>⚡</div><b>Indicator triggers</b><span>RSI, MACD, Bollinger…</span></div>
+    <div class=grp data-g=states><div class=gi>📊</div><b>Indicator states</b><span>trend, SAR, Ichimoku…</span></div>
+    <div class=grp data-g=rules><div class=gi>📐</div><b>Rules</b><span>fade, breakout, channel…</span></div>
+  </div>
+  <button class=bigbtn id=bFind style="width:100%;margin-top:12px">🔎 Find best combinations</button>
+  <div class=sub style="margin-top:6px;text-align:center">Searches every expiry (2, 3, 5, 10, 15 min) and every pair, ranked best first.</div>
   <div id=findOut></div>
+  <div class=row2><button class="bigbtn s" id=bBack style="flex:1">↩ Back to normal rule</button></div>
+  <details class=adv><summary>Advanced: pick individual analyses</summary>
   <div id=bldGroups><div class=empty>Loading analyses…</div></div>
   <div class=bgrp>How to combine</div>
   <div class=row2 style="margin-top:0"><div class=seg style="margin:0"><button id=mAny class=on>Any</button><button id=mMin>At least</button><button id=mAll>All</button></div>
@@ -201,8 +216,8 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
   <div class=bgrp>Filters</div><div class=pick id=bldFilters></div>
   <div class=bgrp>Sessions (none selected = all day)</div><div class=pick id=bldSes></div>
   <div class=bgrp>Expiry</div><div class=pick id=bldExp></div>
-  <div class=row2><button class=bigbtn id=bTest>Backtest</button><button class="bigbtn g" id=bUse>Use live</button><button class="bigbtn s" id=bBack>Reset</button></div>
-  <div id=bldOut></div></div>
+  <div class=row2><button class=bigbtn id=bTest>Backtest</button><button class="bigbtn g" id=bUse>Use live</button></div>
+  <div id=bldOut></div></details></div>
 <div class=foot>Demo account only · signals are probabilities, not guarantees</div>
 
 <script>
@@ -365,6 +380,11 @@ function renderBest(){if(!best){return;}$('bestCard').classList.remove('hidden')
 async function loadBest(){try{const r=await fetch('/api/best',{cache:'no-store'});const b=await r.json();if(b){best=b;renderBest();}}catch(e){}}
 loadBest();setInterval(loadBest,60000);
 const B={c:new Set(),mode:'any',min:2,f:new Set(),ses:new Set(),exp:2,last:null};
+let G=new Set();try{G=new Set(JSON.parse(localStorage.getItem('fxGroups')||'[]'));}catch(e){}
+function renderGroups(){document.querySelectorAll('.grp').forEach(el=>{el.classList.toggle('on',G.has(el.dataset.g));
+  el.onclick=()=>{G.has(el.dataset.g)?G.delete(el.dataset.g):G.add(el.dataset.g);try{localStorage.setItem('fxGroups',JSON.stringify([...G]));}catch(e){}renderGroups();};});
+  $('bFind').textContent=G.size?`🔎 Find best combinations (${G.size} group${G.size>1?'s':''})`:'Select a group above to search';}
+renderGroups();
 try{const sv=JSON.parse(localStorage.getItem('fxBuilder')||'null');if(sv){B.c=new Set(sv.c);B.mode=sv.mode;B.min=sv.min;B.f=new Set(sv.f);B.ses=new Set(sv.ses);B.exp=sv.exp;}}catch(e){}
 function saveB(){try{localStorage.setItem('fxBuilder',JSON.stringify({c:[...B.c],mode:B.mode,min:B.min,f:[...B.f],ses:[...B.ses],exp:B.exp}));}catch(e){}}
 function spec(){return {components:[...B.c],mode:B.mode,min:B.min,filters:[...B.f],sessions:[...B.ses]};}
@@ -412,7 +432,7 @@ function renderFind(j){const box=$('findOut');
   const conf=res.filter(r=>r.confirmed);
   box.innerHTML=`<div class=sub style="margin:10px 0">${conf.length?`${conf.length} combination(s) ✓ confirmed on the newest 30% of candles (never used in the search).`:
     'None confirmed: everything that looked good in the search failed on newer candles - probably luck. Nothing is recommended.'}</div>`+
-    res.slice(0,12).map((r,i)=>`<div class=ot style="margin-bottom:8px"><div class=l1><span><b>${esc(r.pair)}</b> · ${r.expiry} min ·
+    res.slice(0,12).map((r,i)=>`<div class=ot style="margin-bottom:8px"><div class=l1><span><b style="color:var(--acc)">#${i+1}</b> <b>${esc(r.pair)}</b> · <b>${r.expiry} min</b> ·
       <span class=sub>${r.mode==='all'?'all agree':r.mode==='min'?'2+ agree':'any'}${r.filters.length?' · HTF trend':''}</span></span>
       ${r.confirmed?'<span class="st2 w">✓ confirmed</span>':'<span class="st2 l">failed check</span>'}</div>
       <div class=pick style="margin:8px 0">${r.components.map(c=>`<span class=pk>${esc(labelOf(c))}</span>`).join('')}</div>
@@ -425,7 +445,8 @@ function renderFind(j){const box=$('findOut');
 let findTimer=null;
 async function pollFind(){try{const r=await fetch('/api/builder/search',{cache:'no-store'});const j=await r.json();renderFind(j);
   if(j.running){findTimer=setTimeout(pollFind,1500);}}catch(e){}}
-$('bFind').onclick=async()=>{const [ok,j]=await post('/api/builder/search',{});if(!ok){note(j.message||'failed',false);return;}
+$('bFind').onclick=async()=>{if(!G.size){note('Select Patterns, Indicator triggers, Indicator states or Rules first',false);return;}
+  const [ok,j]=await post('/api/builder/search',{groups:[...G]});if(!ok){note(j.message||'failed',false);return;}
   $('findOut').innerHTML='<div class=empty>Searching…</div>';clearTimeout(findTimer);setTimeout(pollFind,800);};
 setTimeout(pollFind,1500);
 $('bBack').onclick=async()=>{const [ok,j]=await post('/api/builder/reset',{});note(j.message||'failed',ok);};
