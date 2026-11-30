@@ -88,4 +88,14 @@ class Tracker:
 
     def snapshot(self) -> dict:
         return {"scoreboard": self.board(), "score": self.detail(), "results": self.recent[:10],
-                "pending": len(self.pending)}
+                "pending": len(self.pending), "open": self.open_trades()}
+
+    def open_trades(self) -> list:
+        """Signals that have not expired yet (entry at the close of the signal candle)."""
+        out = []
+        for p in self.pending:
+            entry_at = p["entry_candle"] + pd.Timedelta(minutes=self.tf)
+            out.append({"asset": p["asset"], "action": p["action"], "entry": p["price"], "expiry": p["expiry"],
+                        "tag": p["tag"], "entry_at": entry_at.isoformat(),
+                        "expires_at": (entry_at + pd.Timedelta(minutes=p["expiry"])).isoformat()})
+        return out

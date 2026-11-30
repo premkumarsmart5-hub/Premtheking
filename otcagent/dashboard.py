@@ -128,6 +128,11 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
 .now.none{background:var(--card2);border-color:var(--line)}
 .sesr{display:grid;grid-template-columns:1.1fr 1fr 1.1fr;gap:6px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line);font-size:13px}
 .sesr.cur{background:#3b82f61a;border-radius:10px}
+.ot{background:var(--card2);border-radius:14px;padding:12px;animation:slide .4s ease both}
+.ot .l1{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.ot .cd{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
+.ot .st2{font-size:12px;font-weight:700;padding:3px 8px;border-radius:99px;white-space:nowrap;flex:none}
+.ot .st2.w{background:#22c55e22;color:var(--call)}.ot .st2.l{background:#ef444422;color:var(--put)}.ot .st2.e{background:#f59e0b22;color:var(--warn)}
 .foot{color:#f59e0bcc;font-size:12px;text-align:center;margin-top:8px}
 .hidden{display:none}
 </style></head><body>
@@ -156,6 +161,7 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
     </div>
   </div>
   <div class=card><h2>Signal</h2><div class=sig id=sig></div></div>
+  <div class="card hidden" id=openCard><h2>Open trades</h2><div class=feed id=openList></div></div>
   <div class="card hidden" id=mwCard><h2>Market watch</h2><div class=mw id=mw></div></div>
 
   <div class=card><h2>Live score <button class=btn id=snd style="float:right">🔔 enable sound</button></h2>
@@ -186,7 +192,18 @@ function alertSig(a,exp,asset){const up=a==='CALL';const f=$('flash');f.style.ba
   const t=$('toast');t.textContent=(asset?asset+' ':'')+(up?'▲ CALL ':'▼ PUT ')+exp+' — place it on your demo';
   t.style.background=up?'#16a34a':'#dc2626';t.classList.add('show');setTimeout(()=>t.classList.remove('show'),4500);
   if(navigator.vibrate)navigator.vibrate([200,80,200]);beep(up);}
-function tick(){const now=Date.now()/1000,p=tf*60,left=Math.ceil(p-(now%p));
+let OPEN=[],PX={};
+function renderOpen(){const c=$('openCard');if(!OPEN.length){c.classList.add('hidden');return;}c.classList.remove('hidden');
+  const now=Date.now();$('openList').innerHTML=OPEN.map(o=>{const end=Date.parse(o.expires_at),st=Date.parse(o.entry_at);
+    const left=Math.max(0,Math.round((end-now)/1000)),pct=Math.min(100,Math.max(0,100*(now-st)/(end-st)));
+    const px=PX[o.asset],up=o.action==='CALL';let stt='<span class="st2 e">waiting</span>';
+    if(px!==undefined&&now>=st){const d=px-o.entry;stt=d===0?'<span class="st2 e">level</span>':((d>0)===up?'<span class="st2 w">winning now</span>':'<span class="st2 l">losing now</span>');}
+    return `<div class=ot><div class=l1><span><b>${esc(o.asset)}</b> <b class=${up?'g':'r'}>${up?'▲':'▼'} ${o.action}</b>
+      <span class=sub> · ${o.expiry}m · entry ${o.entry.toFixed(5)}${px!==undefined?' · now '+px.toFixed(5):''}</span></span>${stt}</div>
+      <div class=l1 style="margin-top:6px"><span class=sub>${left>0?'expires in':'checking result…'}</span>
+      <span class=cd>${String(Math.floor(left/60)).padStart(2,'0')}:${String(left%60).padStart(2,'0')}</span></div>
+      <div class=bar><i style="width:${pct}%"></i></div></div>`;}).join('');}
+function tick(){renderOpen();const now=Date.now()/1000,p=tf*60,left=Math.ceil(p-(now%p));
   $('secs').textContent=left;$('arc').style.strokeDashoffset=194.8*(1-left/p);
   const d=new Date(),day=d.getUTCDay(),h=d.getUTCHours();
   let open=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate(),22,0,0));
@@ -230,8 +247,9 @@ function render(d){
     $('mw').innerHTML=d.pairs.map(p=>{const a=p.action==='NO TRADE'?'':p.action;
       const st=p.action==='CALL'?'<span class="st g">▲ CALL</span>':p.action==='PUT'?'<span class="st r">▼ PUT</span>':
         p.action==='CLOSED'?'<span class=st style="color:var(--mut)">closed</span>':'<span class=st style="color:#5d6679">waiting</span>';
-      return `<div class="mwr ${a}"><span><b>${esc(p.asset)}</b><span class="tag ${p.verified?'t':'u'}">${p.verified?'✓ tested':'unverified'}</span></span>
+      return `<div class="mwr ${a}"><span><b>${esc(p.asset)}</b><span class="tag ${p.verified?'t':'u'}">${p.verified?'✓ '+esc(p.tested||'tested'):'unverified'}</span></span>
         <span class=px>${p.price?p.price.toFixed(5):'—'}</span>${st}</div>`;}).join('');}
+  OPEN=d.open||[];PX={};(d.pairs||[]).forEach(p=>{if(p.price)PX[p.asset]=p.price;});if(d.asset&&d.price)PX[d.asset]=d.price;renderOpen();
   const sc=d.score||{};const tags=Object.keys(sc);
   if(tags.length>2){$('score').className='';
     const tot=tags.reduce((o,t)=>{o.w+=sc[t].wins;o.l+=sc[t].losses;o.p+=sc[t].profit;return o},{w:0,l:0,p:0});

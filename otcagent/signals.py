@@ -145,21 +145,24 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                 stamp = df.index[-1]
                 price = float(df["close"].iloc[-1])
                 action = "CALL" if sgn > 0 else "PUT" if sgn < 0 else "NO TRADE"
+                note = (control["vfn"](asset, expiry) if control and control.get("vfn")
+                        else ("backtest" if asset in verified else None))
                 pairs.append({"asset": asset, "price": price, "candle_time": str(stamp),
-                              "action": action, "verified": asset in verified})
+                              "action": action, "verified": note is not None, "tested": note})
                 if sgn == 0:
                     continue
-                mark = "tested" if asset in verified else "UNVERIFIED"
+                mark = f"tested: {note}" if note else "UNVERIFIED"
                 arrow = "▲" if sgn > 0 else "▼"
                 print(f"\a[{stamp}] {asset} @ {price:.5f}  {arrow} {action}  expiry {expiry} min  ({mark})"
                       f"   <- place it on your DEMO now", flush=True)
                 fired.append(pairs[-1])
                 if notifier:
-                    notifier.signal(asset, action, expiry, price, asset in verified)
+                    notifier.signal(asset, action, expiry, price, note is not None,
+                                    f"Tested: {note}." if note else "")
                 if tracker:
                     tracker.add(f"{tag} {expiry}m {asset}", asset, stamp, price, action, expiry)
                 on_signal({"asset": asset, "candle_time": str(stamp), "price": price, "action": action,
-                           "expiry_min": expiry, "verified": asset in verified,
+                           "expiry_min": expiry, "verified": note is not None, "tested": note,
                            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
             except (Exception, SystemExit) as e:  # keep running through network hiccups
                 print(f"live error ({asset}): {e}", flush=True)
@@ -184,7 +187,7 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                      "breakeven": 0.5556, "patterns": [], "tf": tf, "pairs": pairs,
                      "indicators": {"strategy": f"{tag} {expiry}m"}, **(tracker.snapshot() if tracker else {}),
                      "selection": {"assets": assets, "expiry": expiry, "strategy": tag},
-                     "verified": list(verified),
+                     "verified": [p["asset"] for p in pairs if p.get("verified")],
                      "signals": {f"{expiry}m": {
                          "action": act, "lean": act, "confidence": 1.0 if fired else 0.0,
                          "reason": ("rule fired" + ("" if focus["verified"] else " · UNVERIFIED pair"))

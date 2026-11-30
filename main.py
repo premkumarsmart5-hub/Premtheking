@@ -264,7 +264,7 @@ def start_best_panel(dashboard, strategy, fn, payout, control, expiries=(2, 3, 5
     import threading
     import time as _t
     from otcagent.ranker import best_all, current_session
-    state = {"all": {}}
+    state = {"all": {}, "sessions": {}}
 
     def compute():
         while True:
@@ -278,6 +278,7 @@ def start_best_panel(dashboard, strategy, fn, payout, control, expiries=(2, 3, 5
                     full = best_all(frames, strategy, fn, expiries, payout)
                     allm = full["all"]
                     state["all"] = allm
+                    state["sessions"] = full["sessions"]
                     dashboard.set_best({
                         "strategy": strategy, "expiries": list(expiries), "breakeven": 1 / (1 + payout),
                         "all": allm, "session": sess, "session_rank": full["sessions"][sess],
@@ -293,13 +294,26 @@ def start_best_panel(dashboard, strategy, fn, payout, control, expiries=(2, 3, 5
         assets = [x for x in assets if x in REAL_SCAN]
         if not assets:
             return False, "choose at least one real pair"
-        rows = state["all"].get(str(expiry), [])
-        ok_pairs = {r_["pair"] for r_ in rows if r_["recommended"]}
-        control.update(assets=assets, expiry=expiry, verified=ok_pairs)
+        control.update(assets=assets, expiry=expiry)
+        notes = {x: tested_note(x, expiry) for x in assets}
         print(f"App switched live signals to {', '.join(assets)} at {expiry} min "
-              f"(tested: {', '.join(sorted(ok_pairs & set(assets))) or 'none'}).", flush=True)
+              f"(tested: {', '.join(f'{k} ({v})' for k, v in notes.items() if v) or 'none'}).", flush=True)
         return True, f"Now watching {', '.join(assets)} at {expiry} min - from the next candle."
 
+    def tested_note(asset, expiry):
+        """'all day' if the pair passed on the whole history, '<session> session' if it passed
+        for the session that is open now, else None (unverified)."""
+        if not state["all"]:  # rankings not ready yet
+            return "backtest" if asset in control.get("verified", ()) else None
+        if any(r_["pair"] == asset and r_["recommended"] for r_ in state["all"].get(str(expiry), [])):
+            return "all day"
+        sess = current_session()
+        rows = state["sessions"].get(sess, {}).get(str(expiry), [])
+        if any(r_["pair"] == asset and r_["recommended"] for r_ in rows):
+            return f"{sess} session"
+        return None
+
+    control["vfn"] = tested_note
     dashboard.ON_SELECT = on_select
     threading.Thread(target=compute, daemon=True).start()
 
