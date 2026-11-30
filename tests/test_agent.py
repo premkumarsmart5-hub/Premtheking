@@ -131,3 +131,17 @@ def test_candlestick_library_values():
     p = detect_all(data.synthetic(3000, seed=4))
     assert len(names(p)) >= 50
     assert set(np.unique(p[names(p)].to_numpy())) <= {-1, 0, 1}
+
+
+def test_builder_combine_and_no_lookahead():
+    import pandas as pd
+    from otcagent.builder import combine, compute_components, live_rule
+    df = data.synthetic(4000, edge=0.6, seed=3)
+    comp = compute_components(df)
+    spec = {"components": ["ind_rsi_cross", "pat_engulfing", "rule_three_candle_reversal"]}
+    n_any = int((combine(comp, {**spec, "mode": "any"}) != 0).sum())
+    n_min = int((combine(comp, {**spec, "mode": "min", "min": 2}) != 0).sum())
+    n_all = int((combine(comp, {**spec, "mode": "all"}) != 0).sum())
+    assert n_any >= n_min >= n_all
+    fn = live_rule({**spec, "mode": "any"})
+    assert (fn(df.iloc[:3000]).to_numpy() == combine(comp, {**spec, "mode": "any"})[:3000]).all()

@@ -125,8 +125,11 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
     sec = 60 * tf
     while True:
         time.sleep(sec - (time.time() % sec) + 1.0)
-        if control:  # the app may have switched pair / expiry
+        if control:  # the app may have switched pair / expiry / rule
             assets, expiry, verified = list(control["assets"]), control["expiry"], set(control["verified"])
+            rule_fn = control.get("rule_fn") or rule_fn
+            tag = control.get("tag") or tag
+            lookback = control.get("lookback") or lookback
         pairs, fired, closed = [], [], 0
         for asset in assets:
             try:

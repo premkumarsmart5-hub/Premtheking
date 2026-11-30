@@ -213,6 +213,7 @@ def cmd_live_rule(a):
         publish = dashboard.publish
         if a.tf == 1:
             start_best_panel(dashboard, a.strategy, fn, a.payout, control)
+            start_builder(dashboard, a.payout, control)
     print(f"Live rule '{a.strategy}' on {', '.join(assets)}, {a.tf}-min candles, expiry {expiry} min.\n"
           f"  Passed the backtest (tested): {', '.join(v for v in assets if v in verified) or 'none of these'}"
           f" - every other pair is UNVERIFIED.\n"
@@ -222,6 +223,64 @@ def cmd_live_rule(a):
     notifier = make_notifier(tracker)
     run_rule_live(src, assets, fn, a.tf, expiry, on_signal, tracker=tracker,
                   tag=a.strategy, publish=publish, verified=verified, control=control, notifier=notifier)
+
+
+def start_builder(dashboard, payout, control):
+    """Signal builder in the app: pick analyses, backtest them, run them live."""
+    import threading
+    from otcagent.builder import BuilderCache, catalogue, live_rule
+    cache = {"bc": None, "total": 0}
+
+    def build():
+        frames = load_real_1m()
+        cache["total"] = len(frames)
+        bc = BuilderCache(frames)
+        cache["bc"] = bc
+        bc.build()
+        print(f"Signal builder ready ({len(frames)} pairs).", flush=True)
+
+    def clean(spec):
+        return {"components": [str(x) for x in spec.get("components", [])][:40],
+                "mode": spec.get("mode", "any") if spec.get("mode") in ("any", "min", "all") else "any",
+                "min": int(spec.get("min", 2)), "filters": [str(x) for x in spec.get("filters", [])][:5],
+                "sessions": [str(x) for x in spec.get("sessions", [])][:4]}
+
+    def test(body):
+        bc = cache["bc"]
+        if bc is None or bc.ready < cache["total"] or not cache["total"]:
+            done = bc.ready if bc else 0
+            return False, {"message": f"Preparing analyses {done}/{cache['total'] or '?'} pairs - try again "
+                                      "in a few seconds." if cache["total"] or bc is None else
+                                      "No 1-min data. Run: python main.py scan --market real --days 14"}
+        spec = clean(body.get("spec", {}))
+        if not spec["components"]:
+            return False, {"message": "Select at least one analysis."}
+        return True, bc.backtest(spec, int(body.get("expiry", 2)), payout)
+
+    def use(body):
+        spec = clean(body.get("spec", {}))
+        if not spec["components"]:
+            return False, {"message": "Select at least one analysis."}
+        expiry = int(body.get("expiry", 2))
+        assets = [x for x in body.get("assets", []) if x in REAL_SCAN] or ["EURGBP"]
+        res = test({"spec": spec, "expiry": expiry})
+        ok_pairs = {r_["pair"] for r_ in res[1]["rows"] if r_["recommended"]} if res[0] else set()
+        control.update(rule_fn=live_rule(spec), tag="custom", lookback=1500, assets=assets, expiry=expiry,
+                       custom_ok={p_: "your builder backtest" for p_ in ok_pairs})
+        print(f"App switched to YOUR custom rule ({', '.join(spec['components'])}; mode {spec['mode']}) "
+              f"on {', '.join(assets)} at {expiry} min.", flush=True)
+        return True, {"message": f"Custom rule live on {', '.join(assets)} at {expiry} min - from the next candle."}
+
+    def back(body):
+        for k in ("rule_fn", "tag", "lookback", "custom_ok"):
+            control.pop(k, None)
+        return True, {"message": "Back to the original rule from the next candle."}
+
+    dashboard.GET_ROUTES["/api/builder/catalogue"] = catalogue
+    dashboard.ROUTES["/api/builder/test"] = test
+    dashboard.ROUTES["/api/builder/use"] = use
+    dashboard.ROUTES["/api/builder/reset"] = back
+    threading.Thread(target=build, daemon=True).start()
 
 
 def make_notifier(tracker=None):
@@ -303,6 +362,8 @@ def start_best_panel(dashboard, strategy, fn, payout, control, expiries=(2, 3, 5
     def tested_note(asset, expiry):
         """'all day' if the pair passed on the whole history, '<session> session' if it passed
         for the session that is open now, else None (unverified)."""
+        if control.get("tag") == "custom":
+            return control.get("custom_ok", {}).get(asset)
         if not state["all"]:  # rankings not ready yet
             return "backtest" if asset in control.get("verified", ()) else None
         if any(r_["pair"] == asset and r_["recommended"] for r_ in state["all"].get(str(expiry), [])):
