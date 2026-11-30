@@ -112,7 +112,7 @@ def run_live(source, asset, bundle, on_signal=print, lookback=400):
                       flush=True)
                 continue
             on_signal(generate(df, bundle, asset))
-        except Exception as e:  # keep running through network hiccups
+        except (Exception, SystemExit) as e:  # keep running through network hiccups
             print(f"live error: {e}")
 
 
@@ -159,7 +159,7 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                 on_signal({"asset": asset, "candle_time": str(stamp), "price": price, "action": action,
                            "expiry_min": expiry, "verified": asset in verified,
                            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
-            except Exception as e:  # keep running through network hiccups
+            except (Exception, SystemExit) as e:  # keep running through network hiccups
                 print(f"live error ({asset}): {e}", flush=True)
         if closed == len(assets):
             print(f"{', '.join(assets)}: market closed / no fresh candles - no signals", flush=True)
@@ -167,6 +167,11 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                 publish({"status": market_closed_text(assets[0] if len(assets) == 1 else "Forex")})
             continue
         live = [p for p in pairs if p.get("price") is not None]
+        if not live:  # every pair failed: internet / IQ Option down - keep waiting
+            print("offline: no connection to IQ Option - will retry at the next candle", flush=True)
+            if publish:
+                publish({"status": "Connection lost - reconnecting automatically…", "offline": True})
+            continue
         if not fired:
             print(f"[{live[0]['candle_time'][11:16]} UTC] no signal on "
                   f"{len(live)} pair{'s' if len(live) != 1 else ''}", flush=True)

@@ -153,7 +153,7 @@ def cmd_live(a):
     if not model_path.exists():
         raise SystemExit(f"No model {model_path}. Run first:  python main.py train --tf {a.tf} --asset {a.asset}")
     bundle = load_bundle(model_path)
-    src = data.IQOptionSource(account=a.account).connect()
+    src = data.IQOptionSource(account=a.account).connect_retry()
     publish = None
     if a.dashboard:
         from otcagent import dashboard
@@ -180,7 +180,7 @@ def cmd_live_rule(a):
     fn, desc = STRATEGIES[a.strategy]
     expiry = a.expiry or a.tf
     from otcagent.tracker import Tracker
-    src = data.IQOptionSource(account=a.account).connect()
+    src = data.IQOptionSource(account=a.account).connect_retry()
     log = Path("rule_signals_log.jsonl")
     tracker = Tracker(a.tf, "results_log.jsonl", a.payout)
 
@@ -456,7 +456,7 @@ def cmd_forex_live(a):
     if a.asset not in bundle["pairs"]:
         print(f"note: {a.asset} was not in training ({', '.join(bundle['pairs'])}); "
               "analysis still works but is less reliable.")
-    src = data.IQOptionSource(account=a.account).connect()
+    src = data.IQOptionSource(account=a.account).connect_retry()
     publish = None
     if a.dashboard:
         from otcagent import dashboard
@@ -506,8 +506,10 @@ def cmd_forex_live(a):
                 fh.write(json.dumps(res) + "\n")
             if publish:
                 publish(res)
-        except Exception as e:  # keep running through network hiccups
-            print(f"live error: {e}", flush=True)
+        except (Exception, SystemExit) as e:  # keep running through network hiccups
+            print(f"live error: {e} - retrying at the next candle", flush=True)
+            if publish:
+                publish({"status": "Connection lost - reconnecting automatically…", "offline": True})
 
 
 def cmd_demo(a):

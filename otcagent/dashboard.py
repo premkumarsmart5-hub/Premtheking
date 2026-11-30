@@ -138,8 +138,9 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
 </div>
 
 <div id=closedView class="card closed hidden">
-  <div class=moon>🌙</div>
-  <h2 style="margin-top:12px">Market closed</h2>
+  <div class=moon id=closedIcon>🌙</div>
+  <h2 style="margin-top:12px" id=closedTitle>Market closed</h2>
+  <div class="sub hidden" id=offlineMsg style="margin-top:8px">No internet or IQ Option not reachable. The agent keeps running and reconnects by itself - check your Wi-Fi / mobile data.</div>
   <div class=count id=reopen>--:--:--</div>
   <div class=sub id=reopenAt>until real forex reopens</div>
   <div class=sub style="margin-top:10px" id=bestHours>Signals start automatically.</div>
@@ -202,7 +203,11 @@ function esc(x){return String(x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','
 function render(d){
   if(!d){$('sub').textContent='waiting for the first candle…';return;}
   if(d.status&&!d.signals){$('closedView').classList.remove('hidden');$('liveView').classList.add('hidden');
-    $('dot').className='dot off';$('livetxt').textContent='closed';$('sub').textContent=d.status.split('(')[0];return;}
+    $('dot').className='dot off';$('livetxt').textContent=d.offline?'offline':'closed';$('sub').textContent=d.status.split('(')[0];
+    $('closedTitle').textContent=d.offline?'Connection lost':'Market closed';
+    $('closedIcon').textContent=d.offline?'📡':'🌙';
+    ['reopen','reopenAt','bestHours'].forEach(i=>$(i).classList.toggle('hidden',!!d.offline));
+    $('offlineMsg').classList.toggle('hidden',!d.offline);return;}
   $('closedView').classList.add('hidden');$('liveView').classList.remove('hidden');
   if(d.selection){const ns={assets:d.selection.assets,expiry:d.selection.expiry};
     if(!sel||JSON.stringify(ns)!==JSON.stringify(sel)){sel=ns;renderBest();}}

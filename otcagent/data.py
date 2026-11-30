@@ -36,15 +36,21 @@ class IQOptionSource:
             raise SystemExit("Set IQ_EMAIL and IQ_PASSWORD in your .env file (see .env.example).")
         self.api = None
 
-    def connect(self):
+    def connect(self, fatal=True):
+        """fatal=False (used while running live): a network problem raises ConnectionError
+        so the caller can wait and retry instead of the program stopping."""
         try:
             from iqoptionapi.stable_api import IQ_Option
         except ImportError:
             raise SystemExit("Install the connector first: pip install -r requirements-iq.txt")
         import logging
         logging.getLogger().setLevel(logging.CRITICAL)  # silence the library's endless error spam
-        self.api = IQ_Option(self.email, self.password)
-        ok, reason = self.api.connect()
+        _quiet_logout()
+        try:
+            self.api = IQ_Option(self.email, self.password)
+            ok, reason = self.api.connect()
+        except Exception as e:  # noqa: BLE001  (DNS / socket errors raised by the library)
+            ok, reason = False, str(e)
         if not ok:
             e = self.email
             masked = (e[:2] + "***" + e[e.find("@"):]) if "@" in e else "(not an email)"
@@ -52,6 +58,8 @@ class IQOptionSource:
             if e == "you@example.com":
                 hint = "\n  .env still has the EXAMPLE values - edit it and save (CTRL+O, Enter, CTRL+X)."
             if "credential" not in str(reason).lower() and "password" not in str(reason).lower():
+                if not fatal:
+                    raise ConnectionError(f"no connection to IQ Option ({reason})")
                 raise SystemExit(f"IQ Option connection failed: {reason}\n"
                                  "  This is a network problem (no internet / timeout), not your "
                                  "password. Check the connection and run the command again.")
@@ -64,9 +72,23 @@ class IQOptionSource:
         self.api.change_balance(self.account)  # PRACTICE = demo account
         return self
 
+    def connect_retry(self, wait=30):
+        """Connect, waiting through network problems (e.g. phone just woke up / no signal).
+        Wrong email/password still stops the program with an explanation."""
+        while True:
+            try:
+                return self.connect(fatal=False)
+            except ConnectionError as e:
+                print(f"{e} - retrying in {wait}s…", flush=True)
+                time.sleep(wait)
+
     def _ensure(self):
-        if self.api is None or not self.api.check_connect():
-            self.connect()
+        try:
+            alive = self.api is not None and self.api.check_connect()
+        except Exception:  # noqa: BLE001
+            alive = False
+        if not alive:
+            self.connect(fatal=False)
 
     def _get_with_retry(self, asset, n, end_time, timeout=30, tries=5, size=60):
         """get_candles can hang forever when the internet drops: time it out,
@@ -90,7 +112,7 @@ class IQOptionSource:
             print(f"  network problem ({why}); reconnecting, try {attempt}/{tries}…", flush=True)
             time.sleep(min(60, 5 * attempt))
             try:
-                self.connect()
+                self.connect(fatal=False)
             except (Exception, SystemExit) as e:  # still offline - wait and retry
                 print(f"  reconnect failed: {e}", flush=True)
         raise ConnectionError(f"gave up on {asset} after {tries} tries - check your internet")
@@ -203,3 +225,23 @@ def synthetic(n: int = 20000, edge: float = 0.0, seed: int = 1) -> pd.DataFrame:
     low = np.minimum(open_, close) - wick[1]
     idx = pd.date_range("2026-01-01", periods=n, freq="1min", tz="UTC")
     return pd.DataFrame({"open": open_, "high": high, "low": low, "close": close}, index=idx)
+
+
+def _quiet_logout():
+    """iqoptionapi logs out at program exit; without internet that prints a long harmless
+    traceback. Make it silent."""
+    try:
+        from iqoptionapi.http import logout as lo
+        if getattr(lo.Logout, "_quiet", False):
+            return
+        orig = lo.Logout.__call__
+
+        def safe(self, *a, **k):
+            try:
+                return orig(self, *a, **k)
+            except Exception:  # noqa: BLE001
+                return None
+        lo.Logout.__call__ = safe
+        lo.Logout._quiet = True
+    except Exception:  # noqa: BLE001
+        pass
