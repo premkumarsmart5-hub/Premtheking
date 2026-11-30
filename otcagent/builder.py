@@ -72,16 +72,16 @@ def catalogue() -> dict:
     """What the app shows as selectable chips."""
     from .strategies import STRATEGIES
     groups = [
-        {"group": "Indicator triggers (events)", "key": "triggers",
+        {"group": "Indicator triggers (events)",
          "items": [{"id": f"ind_{k}", "label": IND_LABELS.get(k, k), "hint": SETUPS[k]}
                    for k in SETUPS if k not in STATE_SETUPS]},
-        {"group": "Indicator states (on most candles - many signals)", "key": "states",
+        {"group": "Indicator states (on most candles - many signals)",
          "items": [{"id": f"ind_{k}", "label": IND_LABELS.get(k, k), "hint": SETUPS[k]}
                    for k in SETUPS if k in STATE_SETUPS]},
-        {"group": "Candlestick patterns", "key": "patterns",
+        {"group": "Candlestick patterns",
          "items": [{"id": k, "label": v[0], "hint": ", ".join(v[1]) if v[1] else "any of 56 patterns"}
                    for k, v in PATTERN_GROUPS.items()]},
-        {"group": "Strategy rules", "key": "rules",
+        {"group": "Strategy rules",
          "items": [{"id": f"rule_{k}", "label": k.replace("_", " "), "hint": STRATEGIES[k][1]}
                    for k in RULES if k in STRATEGIES]},
     ]
@@ -213,7 +213,7 @@ def _stats(sig, y, mask):
 
 def search(cache: "BuilderCache", payout: float = 0.80, expiries=(2, 3, 5, 10, 15), split: float = 0.7,
            top_singles: int = 10, top_triples: int = 6, min_search: int = 60, min_check: int = 25,
-           progress=None, allowed=None) -> list:
+           progress=None) -> list:
     """Find the combinations with the most winning trades - honestly.
 
     Search on the OLDER `split` part of each pair's candles only; every candidate that
@@ -252,8 +252,7 @@ def search(cache: "BuilderCache", payout: float = 0.80, expiries=(2, 3, 5, 10, 1
                 progress(step / total_steps)
             # 1) singles, pooled over pairs on the search part -> pick the strongest
             single = []
-            cand = [ci for ci in range(len(ids)) if allowed is None or ids[ci] in allowed]
-            for ci in cand:
+            for ci in range(len(ids)):
                 n = w = 0
                 for pair in mats:
                     n_, w_ = _stats(sig_for(pair, [ci], "any", htf), cache.labels[pair][e], parts[pair][0])
@@ -262,7 +261,7 @@ def search(cache: "BuilderCache", payout: float = 0.80, expiries=(2, 3, 5, 10, 1
                     single.append((abs(w / n - 0.5), ci))
             single.sort(reverse=True)
             top = [ci for _, ci in single[:top_singles]]
-            specs = [([ci], "any") for ci in cand]
+            specs = [([ci], "any") for ci in range(len(ids))]
             specs += [(list(c), m) for c in combinations(top, 2) for m in ("any", "all")]
             specs += [(list(c), m) for c in combinations(top[:top_triples], 3) for m in ("min", "all")]
             # 2) every spec x pair: must beat break-even on the search part, then the check part
@@ -291,9 +290,3 @@ def search(cache: "BuilderCache", payout: float = 0.80, expiries=(2, 3, 5, 10, 1
             seen.add(key)
             out.append(r)
     return out[:30]
-
-
-def group_ids(keys) -> set:
-    """Component ids belonging to the chosen groups (triggers / states / patterns / rules)."""
-    keys = set(keys or [])
-    return {i["id"] for g in catalogue()["groups"] if g["key"] in keys for i in g["items"]}

@@ -228,7 +228,7 @@ def cmd_live_rule(a):
 def start_builder(dashboard, payout, control):
     """Signal builder in the app: pick analyses, backtest them, run them live."""
     import threading
-    from otcagent.builder import BuilderCache, catalogue, group_ids, live_rule, search
+    from otcagent.builder import BuilderCache, catalogue, live_rule, search
     cache = {"bc": None, "total": 0}
     job = {"running": False, "progress": 0.0, "results": None, "error": None}
 
@@ -287,15 +287,11 @@ def start_builder(dashboard, payout, control):
             return False, {"message": "Analyses still preparing - try again in a few seconds."}
         if job["running"]:
             return True, {"message": "Search already running."}
-        allowed = group_ids(body.get("groups", []))
-        if not allowed:
-            return False, {"message": "Select at least one group (Patterns, Indicator triggers, "
-                                      "Indicator states or Rules)."}
         job.update(running=True, progress=0.0, results=None, error=None)
 
         def run():
             try:
-                job["results"] = search(bc, payout, progress=lambda f: job.update(progress=f), allowed=allowed)
+                job["results"] = search(bc, payout, progress=lambda f: job.update(progress=f))
             except Exception as e:  # noqa: BLE001
                 job["error"] = str(e)
             job["running"] = False
