@@ -134,8 +134,6 @@ Pairs are ranked by a **cautious** win rate (95% confidence), not the raw one, s
 
 **Push notifications to your phone:** run `python main.py notify-setup` once, then install the free **ntfy** app and subscribe to the topic it prints. Every live signal then arrives as a phone notification, even when the dashboard is closed. WIN/LOSS results arrive too, as quieter alerts. Turn those off with `NTFY_RESULTS=0` in `.env`. Only the pair, direction, expiry, price and score are sent, never your login. The topic name works like a password, so keep it private.
 
-**Signal builder (in the app):** pick any mix of the 19 indicator setups, candlestick pattern groups and strategy rules. Choose **Any** (most signals), **At least N agree** or **All agree** (strictest). You can add filters (higher-TF trend agrees, trending or ranging only, sessions). Then tap **Backtest** to see signals/day, win %, safe % and final exam for every pair, and **Use live** to run your rule with notifications and scoring. **Reset** goes back to the original rule. Usually, the more signals a combination gives, the lower its win rate, and the backtest shows that before you go live.
-
 **Several pairs at once:** `--asset EURGBP,EURUSD,GBPUSD` or `--asset all` (12 pairs). Each pair is labelled **✓ tested** if the rule passed the backtest on it (read from `strategy_results_1m.csv`) or **unverified**. Each pair gets its own live score, so you can compare them.
 
 `--show-all` also shows the AI's lean whenever its confidence is 55%+, even for expiries that did not pass the backtest. These are marked **(unverified)** and scored separately. Use it to see for yourself how the raw AI does live.

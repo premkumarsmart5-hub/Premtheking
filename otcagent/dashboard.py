@@ -8,8 +8,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 STATE = {"latest": None, "history": [], "best": None}
 ON_SELECT = None  # set by the live command: fn(assets, expiry) -> (ok, message)
-ROUTES = {}       # extra POST routes: path -> fn(body: dict) -> (ok, payload)
-GET_ROUTES = {}   # extra GET routes: path -> fn() -> payload
 LOCK = threading.Lock()
 
 PAGE = r"""<!doctype html><html lang=en><head><meta charset=utf-8>
@@ -135,17 +133,6 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
 .ot .cd{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
 .ot .st2{font-size:12px;font-weight:700;padding:3px 8px;border-radius:99px;white-space:nowrap;flex:none}
 .ot .st2.w{background:#22c55e22;color:var(--call)}.ot .st2.l{background:#ef444422;color:var(--put)}.ot .st2.e{background:#f59e0b22;color:var(--warn)}
-.bgrp{margin:10px 0 4px;font-size:11.5px;color:var(--mut)}
-.pick{display:flex;flex-wrap:wrap;gap:6px}
-.pk{font-size:12.5px;padding:6px 11px;border-radius:99px;background:var(--card2);border:1px solid var(--line);color:var(--txt);cursor:pointer;user-select:none;transition:all .15s}
-.pk.on{background:linear-gradient(135deg,#2563eb,#7c3aed);border-color:transparent;color:#fff;box-shadow:0 4px 14px #4f46e555}
-.row2{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px}
-.stp{display:inline-flex;align-items:center;gap:6px;background:var(--card2);border-radius:99px;padding:2px 6px}
-.stp button{background:none;border:0;color:var(--txt);font-size:18px;width:26px}
-.bigbtn{flex:1;border:0;border-radius:14px;padding:12px;font-weight:800;font-size:14px;color:#fff;background:linear-gradient(135deg,#2563eb,#7c3aed)}
-.bigbtn.g{background:linear-gradient(135deg,#16a34a,#22c55e)}.bigbtn.s{background:var(--card2);color:var(--mut);border:1px solid var(--line);flex:none;padding:12px 14px}
-.tot{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:12px 0 6px}
-.tot div{background:var(--card2);border-radius:12px;padding:8px 4px;text-align:center}.tot b{display:block;font-size:17px}.tot span{font-size:10.5px;color:var(--mut)}
 .foot{color:#f59e0bcc;font-size:12px;text-align:center;margin-top:8px}
 .hidden{display:none}
 </style></head><body>
@@ -190,17 +177,6 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
     <h2>Rank pairs by expiry</h2>
     <div class=seg><button id=bmAll class=on>All day</button><button id=bmSes>This session</button></div>
     <div class=exps id=exps></div><div id=blist></div><div class=sub id=bnote style="margin-top:8px"></div></div>
-<div class="card" id=bldCard><h2>Signal builder</h2>
-  <div class=sub>Pick the analyses you want. <b>Any</b> = most signals, <b>All</b> = strictest. Backtest first, then use live.</div>
-  <div id=bldGroups><div class=empty>Loading analyses…</div></div>
-  <div class=bgrp>How to combine</div>
-  <div class=row2 style="margin-top:0"><div class=seg style="margin:0"><button id=mAny class=on>Any</button><button id=mMin>At least</button><button id=mAll>All</button></div>
-    <span class=stp id=nBox><button id=nDn>−</button><b id=nVal>2</b><button id=nUp>+</button></span></div>
-  <div class=bgrp>Filters</div><div class=pick id=bldFilters></div>
-  <div class=bgrp>Sessions (none selected = all day)</div><div class=pick id=bldSes></div>
-  <div class=bgrp>Expiry</div><div class=pick id=bldExp></div>
-  <div class=row2><button class=bigbtn id=bTest>Backtest</button><button class="bigbtn g" id=bUse>Use live</button><button class="bigbtn s" id=bBack>Reset</button></div>
-  <div id=bldOut></div></div>
 <div class=foot>Demo account only · signals are probabilities, not guarantees</div>
 
 <script>
@@ -362,47 +338,6 @@ function renderBest(){if(!best){return;}$('bestCard').classList.remove('hidden')
     `No pair passed for ${bexp} min${bmode==='session'?' in this session':''} - nothing recommended.`)+` Updated ${best.computed_at||''}.`;}
 async function loadBest(){try{const r=await fetch('/api/best',{cache:'no-store'});const b=await r.json();if(b){best=b;renderBest();}}catch(e){}}
 loadBest();setInterval(loadBest,60000);
-const B={c:new Set(),mode:'any',min:2,f:new Set(),ses:new Set(),exp:2,last:null};
-try{const sv=JSON.parse(localStorage.getItem('fxBuilder')||'null');if(sv){B.c=new Set(sv.c);B.mode=sv.mode;B.min=sv.min;B.f=new Set(sv.f);B.ses=new Set(sv.ses);B.exp=sv.exp;}}catch(e){}
-function saveB(){try{localStorage.setItem('fxBuilder',JSON.stringify({c:[...B.c],mode:B.mode,min:B.min,f:[...B.f],ses:[...B.ses],exp:B.exp}));}catch(e){}}
-function spec(){return {components:[...B.c],mode:B.mode,min:B.min,filters:[...B.f],sessions:[...B.ses]};}
-function chip(id,label,on,hint){return `<span class="pk ${on?'on':''}" data-id="${esc(id)}" title="${esc(hint||'')}">${esc(label)}</span>`;}
-function bindPick(box,set,single){box.querySelectorAll('.pk').forEach(el=>el.onclick=()=>{const id=el.dataset.id;
-  if(single){B.exp=+id;}else{set.has(id)?set.delete(id):set.add(id);}saveB();renderBuilder();});}
-let CAT=null;
-function renderBuilder(){if(!CAT)return;
-  $('bldGroups').innerHTML=CAT.groups.map(g=>`<div class=bgrp>${esc(g.group)}</div><div class=pick>${g.items.map(i=>chip(i.id,i.label,B.c.has(i.id),i.hint)).join('')}</div>`).join('')
-    +`<div class=sub style="margin-top:6px">${B.c.size} selected</div>`;
-  bindPick($('bldGroups'),B.c);
-  $('bldFilters').innerHTML=CAT.filters.map(f=>chip(f.id,f.label,B.f.has(f.id))).join('');bindPick($('bldFilters'),B.f);
-  const SN={'Asia / late':'Asia','London':'London','London-New York overlap':'Overlap','New York':'New York'};
-  $('bldSes').innerHTML=CAT.sessions.map(x=>chip(x,SN[x]||x,B.ses.has(x))).join('');bindPick($('bldSes'),B.ses);
-  $('bldExp').innerHTML=[2,3,5,10,15].map(e=>chip(String(e),e+' min',B.exp===e)).join('');bindPick($('bldExp'),null,true);
-  ['mAny','mMin','mAll'].forEach(i=>$(i).className='');$({any:'mAny',min:'mMin',all:'mAll'}[B.mode]).className='on';
-  $('nBox').style.display=B.mode==='min'?'inline-flex':'none';$('nVal').textContent=B.min;}
-$('mAny').onclick=()=>{B.mode='any';saveB();renderBuilder();};$('mMin').onclick=()=>{B.mode='min';saveB();renderBuilder();};
-$('mAll').onclick=()=>{B.mode='all';saveB();renderBuilder();};
-$('nDn').onclick=()=>{B.min=Math.max(1,B.min-1);saveB();renderBuilder();};$('nUp').onclick=()=>{B.min=Math.min(10,B.min+1);saveB();renderBuilder();};
-async function post(url,body){const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  let j={};try{j=await r.json();}catch(e){}return [r.ok,j];}
-$('bTest').onclick=async()=>{$('bldOut').innerHTML='<div class=empty>Backtesting on all pairs…</div>';
-  const [ok,j]=await post('/api/builder/test',{spec:spec(),expiry:B.exp});
-  if(!ok){$('bldOut').innerHTML=`<div class=empty>${esc(j.message||'failed')}</div>`;return;}B.last=j;const t=j.total,be=j.breakeven;
-  const c=v=>v>be?'g':'r';
-  $('bldOut').innerHTML=`<div class=tot><div><b>${t.per_day}</b><span>signals/day, all pairs</span></div><div><b class=${c(t.win_rate)}>${(t.win_rate*100).toFixed(1)}%</b><span>win (all pairs)</span></div>
-    <div><b class=${c(t.wilson_low)}>${(t.wilson_low*100).toFixed(1)}%</b><span>safe</span></div><div><b class=${c(t.exam_win_rate)}>${(t.exam_win_rate*100).toFixed(1)}%</b><span>final exam</span></div></div>
-    <div class=sub>Break-even ${(be*100).toFixed(1)}% · ${t.trades} trades in the history · ${t.profit_per_trade>=0?'+':''}${t.profit_per_trade.toFixed(3)} stakes per trade</div>
-    <div class=br style="color:var(--mut);font-size:11px;animation:none;margin-top:8px"><span>pair</span><span class=n>win%</span><span class=n>safe%</span><span class=n>exam%</span><span class=n>/day</span></div>`+
-    j.rows.map(r=>`<div class=br><span><b>${esc(r.pair)}</b>${r.recommended?' <span class="tag t">✓</span>':''}<br><span class=sub>${r.trades} trades</span></span>
-      <span class=n>${(r.win_rate*100).toFixed(1)}</span><span class="n ${r.wilson_low>be?'g':''}">${(r.wilson_low*100).toFixed(1)}</span>
-      <span class="n ${c(r.exam_win_rate)}">${(r.exam_win_rate*100).toFixed(1)}</span><span class=n>${r.per_day}</span></div>`).join('')+
-    `<div class=sub style="margin-top:8px">${j.rows.some(r=>r.recommended)?'✓ pairs beat break-even on safe% AND final exam. "Use live" runs on them.':
-     'No pair passed - more signals here would mostly lose. Try fewer / stricter analyses or another expiry.'} Trying many combinations can find a lucky one, so judge it on the live score.</div>`;};
-$('bUse').onclick=async()=>{let assets=(B.last&&B.last.expiry===B.exp)?B.last.rows.filter(r=>r.recommended).map(r=>r.pair):[];
-  if(!assets.length){if(!confirm('No pair passed the backtest for this combination. Run it live on EURGBP anyway (comparison only)?'))return;assets=['EURGBP'];}
-  const [ok,j]=await post('/api/builder/use',{spec:spec(),expiry:B.exp,assets});note(j.message||'failed',ok);};
-$('bBack').onclick=async()=>{const [ok,j]=await post('/api/builder/reset',{});note(j.message||'failed',ok);};
-fetch('/api/builder/catalogue').then(r=>r.ok?r.json():null).then(c=>{if(c){CAT=c;renderBuilder();}else $('bldCard').classList.add('hidden');}).catch(()=>$('bldCard').classList.add('hidden'));
 async function poll(){try{const r=await fetch('/api/latest',{cache:'no-store'});render(await r.json());}
   catch(e){$('dot').className='dot off';$('livetxt').textContent='offline';$('sub').textContent='agent not running? start it in Termux';}}
 poll();setInterval(poll,2000);
@@ -425,30 +360,15 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             if self.path == "/api/latest":
                 return self._send(200, json.dumps(STATE["latest"]), "application/json")
-            if self.path in GET_ROUTES:
-                pass
-            elif self.path == "/api/best":
+            if self.path == "/api/best":
                 return self._send(200, json.dumps(STATE["best"]), "application/json")
             if self.path == "/api/history":
                 return self._send(200, json.dumps(STATE["history"][-100:]), "application/json")
-        if self.path in GET_ROUTES:
-            try:
-                return self._send(200, json.dumps(GET_ROUTES[self.path]()), "application/json")
-            except Exception as e:  # noqa: BLE001
-                return self._send(500, json.dumps({"error": str(e)}), "application/json")
         if self.path in ("/", "/index.html"):
             return self._send(200, PAGE, "text/html; charset=utf-8")
         self._send(404, "not found", "text/plain")
 
     def do_POST(self):
-        if self.path in ROUTES:
-            try:
-                n = int(self.headers.get("Content-Length", 0))
-                body = json.loads(self.rfile.read(min(n, 20000)) or b"{}")
-                ok, payload = ROUTES[self.path](body)
-            except Exception as e:  # noqa: BLE001
-                ok, payload = False, {"message": f"error: {e}"}
-            return self._send(200 if ok else 400, json.dumps(payload), "application/json")
         if self.path != "/api/select" or ON_SELECT is None:
             return self._send(404, json.dumps({"ok": False, "message": "not available"}), "application/json")
         try:
