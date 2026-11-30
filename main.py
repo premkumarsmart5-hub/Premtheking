@@ -228,9 +228,8 @@ def cmd_live_rule(a):
 def start_builder(dashboard, payout, control):
     """Signal builder in the app: pick analyses, backtest them, run them live."""
     import threading
-    from otcagent.builder import BuilderCache, catalogue, live_rule, search
+    from otcagent.builder import BuilderCache, catalogue, live_rule
     cache = {"bc": None, "total": 0}
-    job = {"running": False, "progress": 0.0, "results": None, "error": None}
 
     def build():
         frames = load_real_1m()
@@ -266,10 +265,6 @@ def start_builder(dashboard, payout, control):
         assets = [x for x in body.get("assets", []) if x in REAL_SCAN] or ["EURGBP"]
         res = test({"spec": spec, "expiry": expiry})
         ok_pairs = {r_["pair"] for r_ in res[1]["rows"] if r_["recommended"]} if res[0] else set()
-        for r_ in job["results"] or []:  # confirmed by the combination search
-            if (r_["confirmed"] and r_["expiry"] == expiry and sorted(r_["components"]) == sorted(spec["components"])
-                    and r_["mode"] == spec["mode"] and r_["filters"] == spec["filters"]):
-                ok_pairs.add(r_["pair"])
         control.update(rule_fn=live_rule(spec), tag="custom", lookback=1500, assets=assets, expiry=expiry,
                        custom_ok={p_: "your builder backtest" for p_ in ok_pairs})
         print(f"App switched to YOUR custom rule ({', '.join(spec['components'])}; mode {spec['mode']}) "
@@ -281,26 +276,6 @@ def start_builder(dashboard, payout, control):
             control.pop(k, None)
         return True, {"message": "Back to the original rule from the next candle."}
 
-    def search_start(body):
-        bc = cache["bc"]
-        if bc is None or not cache["total"] or bc.ready < cache["total"]:
-            return False, {"message": "Analyses still preparing - try again in a few seconds."}
-        if job["running"]:
-            return True, {"message": "Search already running."}
-        job.update(running=True, progress=0.0, results=None, error=None)
-
-        def run():
-            try:
-                job["results"] = search(bc, payout, progress=lambda f: job.update(progress=f))
-            except Exception as e:  # noqa: BLE001
-                job["error"] = str(e)
-            job["running"] = False
-            print("Combination search finished.", flush=True)
-        threading.Thread(target=run, daemon=True).start()
-        return True, {"message": "Searching combinations…"}
-
-    dashboard.GET_ROUTES["/api/builder/search"] = lambda: {k: job[k] for k in ("running", "progress", "results", "error")}
-    dashboard.ROUTES["/api/builder/search"] = search_start
     dashboard.GET_ROUTES["/api/builder/catalogue"] = catalogue
     dashboard.ROUTES["/api/builder/test"] = test
     dashboard.ROUTES["/api/builder/use"] = use

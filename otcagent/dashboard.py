@@ -192,8 +192,6 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
     <div class=exps id=exps></div><div id=blist></div><div class=sub id=bnote style="margin-top:8px"></div></div>
 <div class="card" id=bldCard><h2>Signal builder</h2>
   <div class=sub>Pick the analyses you want. <b>Any</b> = most signals, <b>All</b> = strictest. Backtest first, then use live.</div>
-  <button class=bigbtn id=bFind style="width:100%;margin-top:12px">🔎 Find best combinations for me</button>
-  <div id=findOut></div>
   <div id=bldGroups><div class=empty>Loading analyses…</div></div>
   <div class=bgrp>How to combine</div>
   <div class=row2 style="margin-top:0"><div class=seg style="margin:0"><button id=mAny class=on>Any</button><button id=mMin>At least</button><button id=mAll>All</button></div>
@@ -403,31 +401,6 @@ $('bTest').onclick=async()=>{$('bldOut').innerHTML='<div class=empty>Backtesting
 $('bUse').onclick=async()=>{let assets=(B.last&&B.last.expiry===B.exp)?B.last.rows.filter(r=>r.recommended).map(r=>r.pair):[];
   if(!assets.length){if(!confirm('No pair passed the backtest for this combination. Run it live on EURGBP anyway (comparison only)?'))return;assets=['EURGBP'];}
   const [ok,j]=await post('/api/builder/use',{spec:spec(),expiry:B.exp,assets});note(j.message||'failed',ok);};
-function labelOf(id){if(!CAT)return id;for(const g of CAT.groups)for(const i of g.items)if(i.id===id)return i.label;return id;}
-function renderFind(j){const box=$('findOut');
-  if(j.running){box.innerHTML=`<div class=empty>Searching… ${Math.round(j.progress*100)}% (about a minute on a phone)</div>`;return;}
-  if(j.error){box.innerHTML=`<div class=empty>${esc(j.error)}</div>`;return;}
-  if(!j.results)return;const res=j.results;
-  if(!res.length){box.innerHTML='<div class=empty>No combination beat break-even even on the search data. Nothing to recommend.</div>';return;}
-  const conf=res.filter(r=>r.confirmed);
-  box.innerHTML=`<div class=sub style="margin:10px 0">${conf.length?`${conf.length} combination(s) ✓ confirmed on the newest 30% of candles (never used in the search).`:
-    'None confirmed: everything that looked good in the search failed on newer candles - probably luck. Nothing is recommended.'}</div>`+
-    res.slice(0,12).map((r,i)=>`<div class=ot style="margin-bottom:8px"><div class=l1><span><b>${esc(r.pair)}</b> · ${r.expiry} min ·
-      <span class=sub>${r.mode==='all'?'all agree':r.mode==='min'?'2+ agree':'any'}${r.filters.length?' · HTF trend':''}</span></span>
-      ${r.confirmed?'<span class="st2 w">✓ confirmed</span>':'<span class="st2 l">failed check</span>'}</div>
-      <div class=pick style="margin:8px 0">${r.components.map(c=>`<span class=pk>${esc(labelOf(c))}</span>`).join('')}</div>
-      <div class=sub>search ${(r.search_win_rate*100).toFixed(1)}% · ${r.per_day}/day · check ${(r.check_win_rate*100).toFixed(1)}% on ${r.check_trades} trades</div>
-      <div class=row2 style="margin-top:8px"><button class="use" data-i=${i} data-a=load>Load</button>${r.confirmed?`<button class="use rec" data-i=${i} data-a=use>Use live</button>`:''}</div></div>`).join('');
-  box.querySelectorAll('button[data-i]').forEach(b=>b.onclick=async()=>{const r=res[+b.dataset.i];
-    B.c=new Set(r.components);B.mode=r.mode;B.min=r.min||2;B.f=new Set(r.filters);B.ses=new Set();B.exp=r.expiry;saveB();renderBuilder();
-    if(b.dataset.a==='use'){const [ok,jj]=await post('/api/builder/use',{spec:spec(),expiry:r.expiry,assets:[r.pair]});note(jj.message||'failed',ok);}
-    else note('Loaded into the builder - tap Backtest or Use live',true);});}
-let findTimer=null;
-async function pollFind(){try{const r=await fetch('/api/builder/search',{cache:'no-store'});const j=await r.json();renderFind(j);
-  if(j.running){findTimer=setTimeout(pollFind,1500);}}catch(e){}}
-$('bFind').onclick=async()=>{const [ok,j]=await post('/api/builder/search',{});if(!ok){note(j.message||'failed',false);return;}
-  $('findOut').innerHTML='<div class=empty>Searching…</div>';clearTimeout(findTimer);setTimeout(pollFind,800);};
-setTimeout(pollFind,1500);
 $('bBack').onclick=async()=>{const [ok,j]=await post('/api/builder/reset',{});note(j.message||'failed',ok);};
 fetch('/api/builder/catalogue').then(r=>r.ok?r.json():null).then(c=>{if(c){CAT=c;renderBuilder();}else $('bldCard').classList.add('hidden');}).catch(()=>$('bldCard').classList.add('hidden'));
 async function poll(){try{const r=await fetch('/api/latest',{cache:'no-store'});render(await r.json());}
