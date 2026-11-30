@@ -203,8 +203,15 @@ def cmd_live_rule(a):
         a.dashboard = True  # auto mode needs the ranking that runs with the dashboard
     else:
         assets = REAL_SCAN if a.asset.lower() == "all" else [x.strip() for x in a.asset.split(",")]
+    SES = {"asia": "Asia / late", "london": "London", "overlap": "London-New York overlap",
+           "newyork": "New York", "new york": "New York", "ny": "New York"}
+    sessions = None
+    if a.sessions:
+        sessions = {SES[x.strip().lower()] for x in a.sessions.split(",") if x.strip().lower() in SES}
+        if not sessions:
+            raise SystemExit("--sessions: use asia, london, overlap, newyork (comma separated)")
     control = {"assets": list(assets), "expiry": expiry, "verified": set(verified), "auto": auto,
-               "strict": not a.all_signals}
+               "strict": not a.all_signals, "sessions": sessions}
     publish = None
     if a.dashboard:
         from otcagent import dashboard
@@ -212,6 +219,8 @@ def cmd_live_rule(a):
         publish = dashboard.publish
         if a.tf == 1:
             start_best_panel(dashboard, a.strategy, fn, a.payout, control)
+    if sessions:
+        print(f"Signals only in: {', '.join(sorted(sessions))} - outside them everything shows WAIT.")
     print("STRICT mode: only pairs with a proven edge (✓) give signals; all others show WAIT."
           if control["strict"] else "ALL-SIGNALS mode: unverified pairs also give signals (comparison only).")
     if auto:
@@ -227,6 +236,48 @@ def cmd_live_rule(a):
     notifier = make_notifier(tracker)
     run_rule_live(src, control["assets"], fn, a.tf, expiry, on_signal, tracker=tracker,
                   tag=a.strategy, publish=publish, verified=verified, control=control, notifier=notifier)
+
+
+def cmd_report(a):
+    """Your REAL live results (results_log.jsonl) split by session, pair and expiry."""
+    import pandas as pd
+    from otcagent.backtest import wilson_lower
+    from otcagent.ranker import session_array
+    f = Path(a.file)
+    if not f.exists():
+        raise SystemExit(f"No {f} yet - it is written by the live command as signals expire.")
+    rows = [json.loads(x) for x in f.read_text().splitlines() if x.strip()]
+    df = pd.DataFrame(rows)
+    if df.empty:
+        raise SystemExit("No finished signals yet.")
+    df["time"] = pd.to_datetime(df["entry_candle"], utc=True)
+    if a.since:
+        df = df[df["time"] >= pd.Timestamp(a.since, tz="UTC")]
+    df = df[df["result"].isin(["WIN", "LOSS"])]
+    df["session"] = session_array(pd.DatetimeIndex(df["time"]))
+    df["exp"] = df["expiry"].astype(int).astype(str) + "m"
+    be = 1 / (1 + a.payout)
+    SN = {"Asia / late": "Asia (1-11 AM UAE)", "London": "London (11 AM-4 PM UAE)",
+          "London-New York overlap": "Overlap (4-8 PM UAE)", "New York": "New York (8 PM-1 AM UAE)"}
+
+    def table(col, title, names=None):
+        print(f"\n{title}")
+        for k, g in df.groupby(col):
+            n, w = len(g), int((g["result"] == "WIN").sum())
+            wr = w / n
+            mark = "✓" if wilson_lower(w, n) > be else ("good so far" if wr > be else "losing")
+            print(f"  {(names or {}).get(k, k):<26}{f'{w}W-{n - w}L':>9}  {wr:>5.0%}  "
+                  f"{w * a.payout - (n - w):+7.2f} stakes  {mark}")
+    n, w = len(df), int((df["result"] == "WIN").sum())
+    print(f"All live signals: {w}W-{n - w}L = {w / n:.0%}, {w * a.payout - (n - w):+.2f} stakes "
+          f"(break-even {be:.1%} at {a.payout:.0%} payout)")
+    table("session", "By session:", SN)
+    table("asset", "By pair:")
+    table("exp", "By expiry:")
+    if n < 30:
+        print(f"\nOnly {n} signals - too few to judge. Differences can be pure luck until ~30+ per group.")
+    print("✓ = beats break-even with 95% confidence. To trade only good sessions, start live with e.g.\n"
+          "  --sessions asia      (or: london, overlap, newyork - comma separated)")
 
 
 def make_notifier(tracker=None):
@@ -630,6 +681,10 @@ def main():
         s.add_argument("--account", default="PRACTICE", choices=["PRACTICE", "REAL"])
         s.add_argument("--tf", type=int, choices=[1, 5], default=1,
                        help="candle size in minutes: 1 (expiries 1/2/3/5) or 5 (expiries 5/10/15)")
+    rp = sub.add_parser("report", help="your real live results by session / pair / expiry")
+    rp.add_argument("--file", default="results_log.jsonl")
+    rp.add_argument("--payout", type=float, default=0.80)
+    rp.add_argument("--since", help="only results from this date, e.g. 2026-11-30")
     sub.choices["collect"].add_argument("--days", type=float,
                                         help="default 10 (1-min) or 60 (5-min candles)")
     t = sub.choices["train"]
@@ -647,6 +702,7 @@ def main():
     lv.add_argument("--expiry", type=int, help="expiry in minutes to show with rule signals")
     lv.add_argument("--payout", type=float, default=0.80,
                     help="your real IQ Option payout, e.g. 0.85 - decides which pairs have an edge")
+    lv.add_argument("--sessions", help="only give signals in these sessions: asia,london,overlap,newyork")
     lv.add_argument("--all-signals", action="store_true",
                     help="also show signals from unverified pairs (default: strict, proven pairs only)")
     sc = sub.add_parser("scan", help="collect + test many OTC assets, list the ones with an edge")
@@ -705,7 +761,7 @@ def main():
     a = p.parse_args()
     {"collect": cmd_collect, "train": cmd_train, "live": cmd_live, "demo": cmd_demo,
      "scan": cmd_scan, "strategy": cmd_strategy, "forex": cmd_forex, "forex-live": cmd_forex_live,
-     "best": cmd_best, "notify-setup": cmd_notify_setup}[a.cmd](a)
+     "best": cmd_best, "report": cmd_report, "notify-setup": cmd_notify_setup}[a.cmd](a)
 
 
 if __name__ == "__main__":

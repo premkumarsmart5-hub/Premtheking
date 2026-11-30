@@ -152,7 +152,14 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                 no_edge = bool(control and control.get("strict") and note is None)
                 if no_edge:
                     sgn = 0  # strict mode: a pair without a proven edge never gives a signal
-                action = "CALL" if sgn > 0 else "PUT" if sgn < 0 else ("NO EDGE" if no_edge else "WAIT")
+                off_session = False
+                if control and control.get("sessions"):
+                    from .forex_features import session_name
+                    off_session = session_name(stamp) not in control["sessions"]
+                    if off_session:
+                        sgn = 0  # you chose not to trade this session
+                action = ("CALL" if sgn > 0 else "PUT" if sgn < 0 else
+                          "OFF SESSION" if off_session else ("NO EDGE" if no_edge else "WAIT"))
                 pairs.append({"asset": asset, "price": price, "candle_time": str(stamp), "expiry": exp,
                               "rank": rank.get(asset), "action": action, "verified": note is not None,
                               "tested": note})

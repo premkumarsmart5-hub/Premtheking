@@ -251,7 +251,8 @@ function render(d){
     $('mw').innerHTML=d.pairs.map(p=>{const a=p.action==='NO TRADE'?'':p.action;
       const st=p.action==='CALL'?'<span class="st g">▲ CALL</span>':p.action==='PUT'?'<span class="st r">▼ PUT</span>':
         p.action==='CLOSED'?'<span class=st style="color:var(--mut)">closed</span>':
-        p.action==='NO EDGE'?'<span class=st style="color:#4b5368">no edge</span>':'<span class=st style="color:#6b7590">WAIT</span>';
+        p.action==='NO EDGE'?'<span class=st style="color:#4b5368">no edge</span>':
+        p.action==='OFF SESSION'?'<span class=st style="color:#4b5368">off session</span>':'<span class=st style="color:#6b7590">WAIT</span>';
       return `<div class="mwr ${a}"><span>${p.rank?`<span class=rk>#${p.rank}</span>`:''}<b>${esc(p.asset)}</b><span class="tag ${p.verified?'t':'u'}">${p.verified?'✓':'unverified'}</span></span>
         <span class=xp>${p.expiry||''}m</span><span class=px>${p.price?p.price.toFixed(5):'—'}</span>${st}</div>`;}).join('');
     const nsig=d.pairs.filter(p=>p.action==='CALL'||p.action==='PUT').length;
