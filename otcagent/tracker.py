@@ -19,6 +19,7 @@ class Tracker:
         self.pending = []
         self.tally = {}
         self.recent = []  # last finished trades, newest first
+        self.on_result = None  # optional callback(result_dict, score_text), e.g. push notification
 
     def add(self, tag, asset, candle_open, price, action, expiry_min):
         self.pending.append({"tag": tag, "asset": asset, "entry_candle": pd.Timestamp(candle_open),
@@ -55,6 +56,11 @@ class Tracker:
                                    "close": close, "result": res, "expiry": p["expiry"],
                                    "time": str(target + pd.Timedelta(minutes=self.tf))})
             del self.recent[20:]
+            if self.on_result:
+                try:
+                    self.on_result(self.recent[0], self.score(p["tag"]))
+                except Exception:  # noqa: BLE001
+                    pass
             with self.log.open("a") as fh:
                 fh.write(json.dumps({**p, "entry_candle": str(p["entry_candle"]), "expiry_close": close,
                                      "result": res}) + "\n")

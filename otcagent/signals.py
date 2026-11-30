@@ -117,7 +117,7 @@ def run_live(source, asset, bundle, on_signal=print, lookback=400):
 
 
 def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
-                  tracker=None, tag="rule", publish=None, verified=(), control=None):
+                  tracker=None, tag="rule", publish=None, verified=(), control=None, notifier=None):
     """Live signals from a rule-based strategy on one or more pairs, auto-scored.
     `verified` = pairs where this rule passed the backtest (shown as 'tested')."""
     if isinstance(assets, str):
@@ -154,6 +154,8 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                 print(f"\a[{stamp}] {asset} @ {price:.5f}  {arrow} {action}  expiry {expiry} min  ({mark})"
                       f"   <- place it on your DEMO now", flush=True)
                 fired.append(pairs[-1])
+                if notifier:
+                    notifier.signal(asset, action, expiry, price, asset in verified)
                 if tracker:
                     tracker.add(f"{tag} {expiry}m {asset}", asset, stamp, price, action, expiry)
                 on_signal({"asset": asset, "candle_time": str(stamp), "price": price, "action": action,

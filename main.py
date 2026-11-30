@@ -219,8 +219,43 @@ def cmd_live_rule(a):
           f"  {desc}\n  PRACTICE account only. Ctrl+C to stop.\n"
           f"  Each signal is scored automatically at expiry (WIN/LOSS + running score); "
           f"results go to results_log.jsonl")
+    notifier = make_notifier(tracker)
     run_rule_live(src, assets, fn, a.tf, expiry, on_signal, tracker=tracker,
-                  tag=a.strategy, publish=publish, verified=verified, control=control)
+                  tag=a.strategy, publish=publish, verified=verified, control=control, notifier=notifier)
+
+
+def make_notifier(tracker=None):
+    from otcagent.notify import Notifier
+    data.load_env()
+    n = Notifier()
+    if n.enabled:
+        print(f"Push notifications: ON (ntfy topic {n.topic[:14]}…, results "
+              f"{'ON' if n.results else 'OFF'})", flush=True)
+        if tracker is not None:
+            tracker.on_result = n.result
+        return n
+    print("Push notifications: OFF - run  python main.py notify-setup  to get signals on your phone.",
+          flush=True)
+    return None
+
+
+def cmd_notify_setup(a):
+    from otcagent.notify import setup
+    data.load_env()
+    topic, ok = setup(".env", a.server)
+    print(f"""
+Your private notification topic:   {topic}
+(it is saved in .env - keep it private, anyone who knows it can read your alerts)
+
+On your phone:
+  1. Install the app "ntfy" (Play Store or F-Droid).
+  2. Open it, tap  +  (Subscribe to topic), type exactly:  {topic}
+     Server: {a.server}  (the default - leave it)
+  3. In Android settings allow ntfy notifications (and set its battery to Unrestricted).
+
+Test notification sent: {"YES - you should see 'Forex Signal Agent ✔' now" if ok else "FAILED - check internet and run this again"}
+From now on every live signal is pushed to your phone. Turn WIN/LOSS pushes off with
+NTFY_RESULTS=0 in .env. Restart the live command to apply changes.""")
 
 
 def start_best_panel(dashboard, strategy, fn, payout, control, expiries=(2, 3, 5, 10, 15)):
@@ -464,6 +499,7 @@ def cmd_forex_live(a):
         publish = dashboard.publish
     from otcagent.tracker import Tracker
     tracker = Tracker(a.tf, "results_log.jsonl", bundle["payout"])
+    notifier = make_notifier(tracker)
     sec = 60 * a.tf
     lookback = 3000 if a.tf == 1 else 2000
     log = Path("forex_signals_log.jsonl")
@@ -493,6 +529,9 @@ def cmd_forex_live(a):
                 mins = int(k[:-1])
                 if sg["action"] in ("CALL", "PUT"):
                     tracker.add(f"AI {k}", a.asset, stamp, price, sg["action"], mins)
+                    if notifier:
+                        notifier.signal(a.asset, sg["action"], mins, price, True,
+                                        f"AI confidence {sg['confidence']:.0%}.")
                     extra.append(f"\a  >>> {sg['action']} {k} on your DEMO now")
                 elif a.show_all and sg["confidence"] >= a.show_all:
                     tracker.add(f"AI {k} (unverified)", a.asset, stamp, price, sg["lean"], mins)
@@ -592,13 +631,15 @@ def main():
                     help="all, now, asia, london, new york, or 'london-new york overlap'")
     bs.add_argument("--payout", type=float, default=0.80)
     bs.add_argument("--top", type=int, default=12)
+    ns = sub.add_parser("notify-setup", help="get signals as push notifications on your phone (ntfy)")
+    ns.add_argument("--server", default="https://ntfy.sh")
     d = sub.add_parser("demo")
     d.add_argument("--rows", type=int, default=15000)
     d.add_argument("--payout", type=float, default=0.85)
     a = p.parse_args()
     {"collect": cmd_collect, "train": cmd_train, "live": cmd_live, "demo": cmd_demo,
      "scan": cmd_scan, "strategy": cmd_strategy, "forex": cmd_forex, "forex-live": cmd_forex_live,
-     "best": cmd_best}[a.cmd](a)
+     "best": cmd_best, "notify-setup": cmd_notify_setup}[a.cmd](a)
 
 
 if __name__ == "__main__":
