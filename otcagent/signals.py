@@ -128,15 +128,18 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
         if control:  # the app may have switched pair / expiry
             assets, expiry, verified = list(control["assets"]), control["expiry"], set(control["verified"])
         pairs, fired, closed = [], [], 0
+        emap = (control.get("expiry_map") or {}) if control else {}
+        rank = (control.get("rank") or {}) if control else {}
         for asset in assets:
+            exp = emap.get(asset, expiry)  # auto mode: every pair has its own best expiry
             try:
                 df = source.candles(asset, lookback, size=sec)
                 if len(df) and df.index[-1].timestamp() > time.time() - sec:
                     df = df.iloc[:-1]
                 if not len(df) or df.index[-1].timestamp() < time.time() - 3 * sec:
                     closed += 1
-                    pairs.append({"asset": asset, "price": None, "action": "CLOSED",
-                                  "verified": asset in verified})
+                    pairs.append({"asset": asset, "price": None, "action": "CLOSED", "expiry": exp,
+                                  "rank": rank.get(asset), "verified": asset in verified})
                     continue
                 if tracker:
                     for line in tracker.update(df, asset):
@@ -144,25 +147,26 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                 sgn = int(rule_fn(df).iloc[-1])
                 stamp = df.index[-1]
                 price = float(df["close"].iloc[-1])
-                action = "CALL" if sgn > 0 else "PUT" if sgn < 0 else "NO TRADE"
-                note = (control["vfn"](asset, expiry) if control and control.get("vfn")
+                action = "CALL" if sgn > 0 else "PUT" if sgn < 0 else "WAIT"
+                note = (control["vfn"](asset, exp) if control and control.get("vfn")
                         else ("backtest" if asset in verified else None))
-                pairs.append({"asset": asset, "price": price, "candle_time": str(stamp),
-                              "action": action, "verified": note is not None, "tested": note})
+                pairs.append({"asset": asset, "price": price, "candle_time": str(stamp), "expiry": exp,
+                              "rank": rank.get(asset), "action": action, "verified": note is not None,
+                              "tested": note})
                 if sgn == 0:
                     continue
                 mark = f"tested: {note}" if note else "UNVERIFIED"
                 arrow = "▲" if sgn > 0 else "▼"
-                print(f"\a[{stamp}] {asset} @ {price:.5f}  {arrow} {action}  expiry {expiry} min  ({mark})"
+                print(f"\a[{stamp}] {asset} @ {price:.5f}  {arrow} {action}  expiry {exp} min  ({mark})"
                       f"   <- place it on your DEMO now", flush=True)
                 fired.append(pairs[-1])
                 if notifier:
-                    notifier.signal(asset, action, expiry, price, note is not None,
+                    notifier.signal(asset, action, exp, price, note is not None,
                                     f"Tested: {note}." if note else "")
                 if tracker:
-                    tracker.add(f"{tag} {expiry}m {asset}", asset, stamp, price, action, expiry)
+                    tracker.add(f"{tag} {exp}m {asset}", asset, stamp, price, action, exp)
                 on_signal({"asset": asset, "candle_time": str(stamp), "price": price, "action": action,
-                           "expiry_min": expiry, "verified": note is not None, "tested": note,
+                           "expiry_min": exp, "verified": note is not None, "tested": note,
                            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
             except (Exception, SystemExit) as e:  # keep running through network hiccups
                 print(f"live error ({asset}): {e}", flush=True)
@@ -178,20 +182,24 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                 publish({"status": "Connection lost - reconnecting automatically…", "offline": True})
             continue
         if not fired:
-            print(f"[{live[0]['candle_time'][11:16]} UTC] no signal on "
+            print(f"[{live[0]['candle_time'][11:16]} UTC] WAIT - no signal on "
                   f"{len(live)} pair{'s' if len(live) != 1 else ''}", flush=True)
         if publish:
-            focus = sorted(fired, key=lambda p: not p["verified"])[0] if fired else live[0]
+            pairs.sort(key=lambda p: (p.get("rank") is None, p.get("rank") or 0))
+            live = [p for p in pairs if p.get("price") is not None]
+            focus = sorted(fired, key=lambda p: (not p["verified"], p.get("rank") or 99))[0] if fired else live[0]
             act = focus["action"]
+            fexp = focus.get("expiry", expiry)
             publish({"asset": focus["asset"], "candle_time": focus["candle_time"], "price": focus["price"],
                      "breakeven": 0.5556, "patterns": [], "tf": tf, "pairs": pairs,
-                     "indicators": {"strategy": f"{tag} {expiry}m"}, **(tracker.snapshot() if tracker else {}),
-                     "selection": {"assets": assets, "expiry": expiry, "strategy": tag},
+                     "indicators": {"strategy": f"{tag} {fexp}m"}, **(tracker.snapshot() if tracker else {}),
+                     "selection": {"assets": assets, "expiry": expiry, "strategy": tag,
+                                   "auto": bool(control and control.get("auto"))},
                      "verified": [p["asset"] for p in pairs if p.get("verified")],
-                     "signals": {f"{expiry}m": {
+                     "signals": {f"{fexp}m": {
                          "action": act, "lean": act, "confidence": 1.0 if fired else 0.0,
-                         "reason": ("rule fired" + ("" if focus["verified"] else " · UNVERIFIED pair"))
-                         if fired else f"waiting for setup on {len(live)} pairs",
+                         "reason": (f"{focus['asset']} · rule fired" + ("" if focus["verified"] else " · UNVERIFIED pair"))
+                         if fired else f"no signal on {len(live)} pair{'s' if len(live) != 1 else ''} - wait",
                          "backtest_win_rate": None, "backtest_trades": 0}}})
 
 

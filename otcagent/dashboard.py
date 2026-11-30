@@ -99,9 +99,11 @@ background:linear-gradient(90deg,#60a5fa,#a78bfa);-webkit-background-clip:text;b
 .empty{color:var(--mut);font-size:13px;text-align:center;padding:8px}
 .btn{background:var(--card2);border:1px solid var(--line);color:var(--txt);border-radius:99px;padding:6px 12px;font-size:12px}
 .mw{display:flex;flex-direction:column;gap:6px}
-.mwr{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:10px;background:var(--card2);border-radius:12px;padding:9px 12px;font-size:13.5px;transition:background .4s}
+.mwr{display:grid;grid-template-columns:1fr auto auto auto;align-items:center;gap:10px;background:var(--card2);border-radius:12px;padding:9px 12px;font-size:13.5px;transition:background .4s}
 .mwr.CALL{background:#22c55e1f;box-shadow:inset 3px 0 0 var(--call)}.mwr.PUT{background:#ef44441f;box-shadow:inset 3px 0 0 var(--put)}
-.mwr .px{font-variant-numeric:tabular-nums;color:var(--mut)}
+.mwr .px{font-variant-numeric:tabular-nums;color:var(--mut);font-size:12.5px}
+.xp{font-size:11.5px;font-weight:700;padding:3px 8px;border-radius:99px;background:#3b82f622;color:#93c5fd;white-space:nowrap}
+.rk{color:var(--acc);font-weight:800;margin-right:4px}
 .tag{font-size:10.5px;padding:2px 7px;border-radius:99px;margin-left:6px;vertical-align:middle}
 .tag.t{background:#22c55e22;color:var(--call)}.tag.u{background:#f59e0b1f;color:var(--warn)}
 .st{font-weight:800;font-size:12.5px;white-space:nowrap}
@@ -162,7 +164,7 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
   </div>
   <div class=card><h2>Signal</h2><div class=sig id=sig></div></div>
   <div class="card hidden" id=openCard><h2>Open trades</h2><div class=feed id=openList></div></div>
-  <div class="card hidden" id=mwCard><h2>Market watch</h2><div class=mw id=mw></div></div>
+  <div class="card hidden" id=mwCard><h2 id=mwTitle>Signal board</h2><div class=mw id=mw></div></div>
 
   <div class=card><h2>Live score <button class=btn id=snd style="float:right">🔔 enable sound</button></h2>
     <div id=score class=empty>No finished signals yet — every signal is scored automatically at expiry.</div></div>
@@ -226,7 +228,7 @@ function render(d){
     ['reopen','reopenAt','bestHours'].forEach(i=>$(i).classList.toggle('hidden',!!d.offline));
     $('offlineMsg').classList.toggle('hidden',!d.offline);return;}
   $('closedView').classList.add('hidden');$('liveView').classList.remove('hidden');
-  if(d.selection){const ns={assets:d.selection.assets,expiry:d.selection.expiry};
+  if(d.selection){const ns={assets:d.selection.assets,expiry:d.selection.expiry,auto:!!d.selection.auto};
     if(!sel||JSON.stringify(ns)!==JSON.stringify(sel)){sel=ns;renderBest();}}
   $('dot').className='dot';$('livetxt').textContent='LIVE';tf=d.tf||1;
   $('pair').textContent=d.asset;const pe=$('price');pe.textContent=d.price.toFixed(5);
@@ -237,7 +239,7 @@ function render(d){
   let h='';for(const[k,v]of Object.entries(d.signals||{})){const c=v.action==='NO TRADE'?'NO':v.action;
     const arrow=c==='CALL'?'<span class=arrow>▲</span> ':c==='PUT'?'<span class=arrow>▼</span> ':'';
     const conf=v.confidence?Math.round(v.confidence*100):0;
-    h+=`<div class="s ${c}"><div class=exp>${esc(k)} expiry</div><div class=act>${arrow}${c==='NO'?'NO TRADE':c}</div>
+    h+=`<div class="s ${c}"><div class=exp>${esc(k)} expiry</div><div class=act>${arrow}${c==='NO'?'WAIT':c}</div>
       <div class=why>${esc(v.reason||'')}</div>${v.confidence&&v.confidence<1?`<div class=bar><i style="width:${conf}%"></i></div>
       <div class=why style="margin-top:4px">AI lean ${esc(v.lean)} ${conf}%</div>`:''}</div>`;
     const key=d.candle_time+k+v.action;if((c==='CALL'||c==='PUT')&&key!==lastKey){lastKey=key;alertSig(c,k,d.pairs?d.asset:'');}}
@@ -246,9 +248,11 @@ function render(d){
   if(d.pairs&&d.pairs.length>1){$('mwCard').classList.remove('hidden');
     $('mw').innerHTML=d.pairs.map(p=>{const a=p.action==='NO TRADE'?'':p.action;
       const st=p.action==='CALL'?'<span class="st g">▲ CALL</span>':p.action==='PUT'?'<span class="st r">▼ PUT</span>':
-        p.action==='CLOSED'?'<span class=st style="color:var(--mut)">closed</span>':'<span class=st style="color:#5d6679">waiting</span>';
-      return `<div class="mwr ${a}"><span><b>${esc(p.asset)}</b><span class="tag ${p.verified?'t':'u'}">${p.verified?'✓ '+esc(p.tested||'tested'):'unverified'}</span></span>
-        <span class=px>${p.price?p.price.toFixed(5):'—'}</span>${st}</div>`;}).join('');}
+        p.action==='CLOSED'?'<span class=st style="color:var(--mut)">closed</span>':'<span class=st style="color:#6b7590">WAIT</span>';
+      return `<div class="mwr ${a}"><span>${p.rank?`<span class=rk>#${p.rank}</span>`:''}<b>${esc(p.asset)}</b><span class="tag ${p.verified?'t':'u'}">${p.verified?'✓':'unverified'}</span></span>
+        <span class=xp>${p.expiry||''}m</span><span class=px>${p.price?p.price.toFixed(5):'—'}</span>${st}</div>`;}).join('');
+    const nsig=d.pairs.filter(p=>p.action==='CALL'||p.action==='PUT').length;
+    $('mwTitle').textContent=(d.selection&&d.selection.auto?'Signal board · AUTO':'Signal board')+(nsig?` · ${nsig} signal${nsig>1?'s':''} now`:' · WAIT');}
   OPEN=d.open||[];PX={};(d.pairs||[]).forEach(p=>{if(p.price)PX[p.asset]=p.price;});if(d.asset&&d.price)PX[d.asset]=d.price;renderOpen();
   const sc=d.score||{};const tags=Object.keys(sc);
   if(tags.length>2){$('score').className='';
@@ -319,7 +323,10 @@ function renderBest(){if(!best){return;}$('bestCard').classList.remove('hidden')
   $('bmSes').textContent='This session ('+sessNow()[3].split('–')[0].replace(' overlap','')+')';
   const m=bmode==='all'?best.all:(best.sessions?best.sessions[sessNow()[0]]:best.session_rank);
   if(bexp===null){bexp=(sel&&sel.expiry)||best.expiries.find(e=>(m[e]||[])[0]&&m[e][0].recommended)||best.expiries[0];}
-  $('livesel').innerHTML=sel?`Live now: <b>${sel.assets.map(esc).join(', ')}</b> · <b>${sel.expiry} min</b>`:'';
+  $('livesel').innerHTML=(sel?(sel.auto?`Live now: <b>AUTO</b> · all pairs, best expiry each`:
+    `Live now: <b>${sel.assets.map(esc).join(', ')}</b> · <b>${sel.expiry} min</b>`):'')+
+    (sel&&sel.auto?'':` <button class="use rec" id=autoBtn style="margin-left:6px">Auto: all pairs</button>`);
+  if($('autoBtn'))$('autoBtn').onclick=()=>choose(['AUTO'],2,null);
   $('exps').innerHTML=best.expiries.map(e=>{const t=(m[e]||[])[0],ok=t&&t.recommended;
     return `<div class="ex ${ok?'good':''} ${e==bexp?'on':''}" data-e=${e}><b>${e}m</b><span>${ok?'✓ '+esc(t.pair):'none'}</span></div>`}).join('');
   document.querySelectorAll('.ex').forEach(x=>x.onclick=()=>{bexp=+x.dataset.e;renderBest();});

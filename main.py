@@ -197,15 +197,13 @@ def cmd_live_rule(a):
             verified = set(rk[rk["recommended"]]["pair"])
     if not verified:
         verified = rule_verified_pairs(a.strategy, expiry, a.tf)
-    if a.asset.lower() == "auto":
-        assets = sorted(verified)
-        if not assets:
-            raise SystemExit(f"--asset auto: no pair passed for {a.strategy} at {expiry} min, so nothing "
-                             f"was started (no dashboard).\n  Try another expiry: python main.py best "
-                             f"--expiry 2 --strategy {a.strategy}")
+    auto = a.asset.lower() == "auto"
+    if auto:
+        assets = list(REAL_SCAN)
+        a.dashboard = True  # auto mode needs the ranking that runs with the dashboard
     else:
         assets = REAL_SCAN if a.asset.lower() == "all" else [x.strip() for x in a.asset.split(",")]
-    control = {"assets": list(assets), "expiry": expiry, "verified": set(verified)}
+    control = {"assets": list(assets), "expiry": expiry, "verified": set(verified), "auto": auto}
     publish = None
     if a.dashboard:
         from otcagent import dashboard
@@ -213,14 +211,18 @@ def cmd_live_rule(a):
         publish = dashboard.publish
         if a.tf == 1:
             start_best_panel(dashboard, a.strategy, fn, a.payout, control)
-    print(f"Live rule '{a.strategy}' on {', '.join(assets)}, {a.tf}-min candles, expiry {expiry} min.\n"
+    if auto:
+        print("AUTO mode: watching all pairs, each with its own best expiry (refreshed every 5 min).")
+        print("  " + ", ".join(f"#{control['rank'][p_]} {p_} {e}m" for p_, e in control.get("expiry_map", {}).items()))
+    print(f"Live rule '{a.strategy}' on {', '.join(control['assets'])}, {a.tf}-min candles, "
+          f"expiry {'best per pair' if auto else str(expiry) + ' min'}.\n"
           f"  Passed the backtest (tested): {', '.join(v for v in assets if v in verified) or 'none of these'}"
           f" - every other pair is UNVERIFIED.\n"
           f"  {desc}\n  PRACTICE account only. Ctrl+C to stop.\n"
           f"  Each signal is scored automatically at expiry (WIN/LOSS + running score); "
           f"results go to results_log.jsonl")
     notifier = make_notifier(tracker)
-    run_rule_live(src, assets, fn, a.tf, expiry, on_signal, tracker=tracker,
+    run_rule_live(src, control["assets"], fn, a.tf, expiry, on_signal, tracker=tracker,
                   tag=a.strategy, publish=publish, verified=verified, control=control, notifier=notifier)
 
 
@@ -266,29 +268,72 @@ def start_best_panel(dashboard, strategy, fn, payout, control, expiries=(2, 3, 5
     from otcagent.ranker import best_all, current_session
     state = {"all": {}, "sessions": {}}
 
+    def auto_map():
+        """Every pair's best expiry right now (passing in the current session or all day first;
+        otherwise its best-scoring expiry, marked unverified) and the pairs' rank."""
+        sess = current_session()
+        best = {}
+        for pair in REAL_SCAN:
+            cands, fallback = [], None
+            for e in expiries:
+                for r_ in state["all"].get(str(e), []):
+                    if r_["pair"] != pair:
+                        continue
+                    if r_["recommended"]:
+                        cands.append((r_["wilson_low"], e))
+                    if fallback is None or r_["wilson_low"] > fallback[0]:
+                        fallback = (r_["wilson_low"], e)
+                for r_ in state["sessions"].get(sess, {}).get(str(e), []):
+                    if r_["pair"] == pair and r_["recommended"]:
+                        cands.append((r_["wilson_low"], e))
+            if cands:
+                w, e = max(cands)
+                best[pair] = (True, w, e)
+            elif fallback:
+                best[pair] = (False, fallback[0], fallback[1])
+        order = sorted(best, key=lambda p_: (not best[p_][0], -best[p_][1]))
+        return {p_: best[p_][2] for p_ in order}, {p_: i + 1 for i, p_ in enumerate(order)}
+
+    def apply_auto():
+        if control.get("auto") and state["all"]:
+            emap, rank = auto_map()
+            control.update(assets=list(emap), expiry_map=emap, rank=rank)
+
+    def compute_once():
+        try:
+            frames = load_real_1m()
+            if not frames:
+                dashboard.set_best({"error": "No 1-min data for real pairs yet. Run: "
+                                             "python main.py scan --market real --days 14"})
+            else:
+                sess = current_session()
+                full = best_all(frames, strategy, fn, expiries, payout)
+                allm = full["all"]
+                state["all"] = allm
+                state["sessions"] = full["sessions"]
+                dashboard.set_best({
+                    "strategy": strategy, "expiries": list(expiries), "breakeven": 1 / (1 + payout),
+                    "all": allm, "session": sess, "session_rank": full["sessions"][sess],
+                    "sessions": full["sessions"], "session_hours": full["session_hours"],
+                    "pairs": sorted(frames), "computed_at": _t.strftime("%H:%M UTC", _t.gmtime())})
+                apply_auto()
+        except Exception as e:  # noqa: BLE001
+            dashboard.set_best({"error": f"ranking failed: {e}"})
+
     def compute():
         while True:
-            try:
-                frames = load_real_1m()
-                if not frames:
-                    dashboard.set_best({"error": "No 1-min data for real pairs yet. Run: "
-                                                 "python main.py scan --market real --days 14"})
-                else:
-                    sess = current_session()
-                    full = best_all(frames, strategy, fn, expiries, payout)
-                    allm = full["all"]
-                    state["all"] = allm
-                    state["sessions"] = full["sessions"]
-                    dashboard.set_best({
-                        "strategy": strategy, "expiries": list(expiries), "breakeven": 1 / (1 + payout),
-                        "all": allm, "session": sess, "session_rank": full["sessions"][sess],
-                        "sessions": full["sessions"], "session_hours": full["session_hours"],
-                        "pairs": sorted(frames), "computed_at": _t.strftime("%H:%M UTC", _t.gmtime())})
-            except Exception as e:  # noqa: BLE001
-                dashboard.set_best({"error": f"ranking failed: {e}"})
             _t.sleep(300)
+            compute_once()
 
     def on_select(assets, expiry):
+        if assets == ["AUTO"]:
+            control["auto"] = True
+            apply_auto()
+            print("App switched to AUTO: all pairs, each with its own best expiry.", flush=True)
+            return True, "Auto mode: all pairs, best expiry for each - refreshed every 5 min."
+        control["auto"] = False
+        control.pop("expiry_map", None)
+        control.pop("rank", None)
         if not 1 <= expiry <= 60:
             return False, "expiry must be 1-60 minutes"
         assets = [x for x in assets if x in REAL_SCAN]
@@ -315,6 +360,7 @@ def start_best_panel(dashboard, strategy, fn, payout, control, expiries=(2, 3, 5
 
     control["vfn"] = tested_note
     dashboard.ON_SELECT = on_select
+    compute_once()  # first ranking now, so auto mode starts with the right pairs/expiries
     threading.Thread(target=compute, daemon=True).start()
 
 
@@ -594,7 +640,7 @@ def main():
     lv.add_argument("--host", default="127.0.0.1")
     lv.add_argument("--port", type=int, default=8080)
     lv.add_argument("--strategy", help="run a rule from 'strategy --list' instead of the AI model; "
-                    "--asset can then be a comma list, 'all', or 'auto' (pairs that passed for --expiry)")
+                    "--asset can then be a comma list, 'all', or 'auto' (all pairs, best expiry each)")
     lv.add_argument("--expiry", type=int, help="expiry in minutes to show with rule signals")
     lv.add_argument("--payout", type=float, default=0.80, help="for the live score in stakes")
     sc = sub.add_parser("scan", help="collect + test many OTC assets, list the ones with an edge")

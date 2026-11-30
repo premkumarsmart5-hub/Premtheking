@@ -23,6 +23,7 @@ class Notifier:
         self.server = (server or os.environ.get("NTFY_SERVER", DEFAULT_SERVER)).rstrip("/")
         flag = os.environ.get("NTFY_RESULTS", "1") if results is None else ("1" if results else "0")
         self.results = flag.strip() not in ("0", "false", "no", "")
+        self.unverified = os.environ.get("NTFY_UNVERIFIED", "1").strip() not in ("0", "false", "no", "")
         self._warned = False
 
     @property
@@ -52,6 +53,8 @@ class Notifier:
         return True
 
     def signal(self, asset, action, expiry, price, verified=True, extra=""):
+        if not verified and not self.unverified:
+            return False
         arrow = "▲" if action == "CALL" else "▼"
         title = f"{asset} {arrow} {action} · {expiry} min"
         msg = (f"Price {price:.5f}. Place it on your DEMO now (real {asset[:3]}/{asset[3:]}, not OTC)."
