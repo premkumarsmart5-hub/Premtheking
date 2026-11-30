@@ -147,9 +147,12 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                 sgn = int(rule_fn(df).iloc[-1])
                 stamp = df.index[-1]
                 price = float(df["close"].iloc[-1])
-                action = "CALL" if sgn > 0 else "PUT" if sgn < 0 else "WAIT"
                 note = (control["vfn"](asset, exp) if control and control.get("vfn")
                         else ("backtest" if asset in verified else None))
+                no_edge = bool(control and control.get("strict") and note is None)
+                if no_edge:
+                    sgn = 0  # strict mode: a pair without a proven edge never gives a signal
+                action = "CALL" if sgn > 0 else "PUT" if sgn < 0 else ("NO EDGE" if no_edge else "WAIT")
                 pairs.append({"asset": asset, "price": price, "candle_time": str(stamp), "expiry": exp,
                               "rank": rank.get(asset), "action": action, "verified": note is not None,
                               "tested": note})
@@ -181,9 +184,14 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
             if publish:
                 publish({"status": "Connection lost - reconnecting automatically…", "offline": True})
             continue
+        n_edge = sum(1 for p in live if p.get("verified"))
         if not fired:
-            print(f"[{live[0]['candle_time'][11:16]} UTC] WAIT - no signal on "
-                  f"{len(live)} pair{'s' if len(live) != 1 else ''}", flush=True)
+            if control and control.get("strict") and n_edge == 0:
+                print(f"[{live[0]['candle_time'][11:16]} UTC] WAIT - no pair has a proven edge right now "
+                      "(strict mode). Do not trade.", flush=True)
+            else:
+                print(f"[{live[0]['candle_time'][11:16]} UTC] WAIT - no signal on "
+                      f"{len(live)} pair{'s' if len(live) != 1 else ''}", flush=True)
         if publish:
             pairs.sort(key=lambda p: (p.get("rank") is None, p.get("rank") or 0))
             live = [p for p in pairs if p.get("price") is not None]
@@ -194,12 +202,16 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                      "breakeven": 0.5556, "patterns": [], "tf": tf, "pairs": pairs,
                      "indicators": {"strategy": f"{tag} {fexp}m"}, **(tracker.snapshot() if tracker else {}),
                      "selection": {"assets": assets, "expiry": expiry, "strategy": tag,
-                                   "auto": bool(control and control.get("auto"))},
+                                   "auto": bool(control and control.get("auto")),
+                                   "strict": bool(control and control.get("strict")), "edges": n_edge},
                      "verified": [p["asset"] for p in pairs if p.get("verified")],
                      "signals": {f"{fexp}m": {
                          "action": act, "lean": act, "confidence": 1.0 if fired else 0.0,
                          "reason": (f"{focus['asset']} · rule fired" + ("" if focus["verified"] else " · UNVERIFIED pair"))
-                         if fired else f"no signal on {len(live)} pair{'s' if len(live) != 1 else ''} - wait",
+                         if fired else ("No proven edge on any pair right now - WAIT, don't trade"
+                                        if control and control.get("strict") and n_edge == 0 else
+                                        f"no signal on {n_edge if control and control.get('strict') else len(live)} "
+                                        f"pair(s) with an edge - wait"),
                          "backtest_win_rate": None, "backtest_trades": 0}}})
 
 

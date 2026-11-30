@@ -244,15 +244,20 @@ function render(d){
       <div class=why style="margin-top:4px">AI lean ${esc(v.lean)} ${conf}%</div>`:''}</div>`;
     const key=d.candle_time+k+v.action;if((c==='CALL'||c==='PUT')&&key!==lastKey){lastKey=key;alertSig(c,k,d.pairs?d.asset:'');}}
   $('sig').innerHTML=h;
+  if(d.selection&&d.selection.strict&&!d.selection.edges){$('sig').innerHTML=`<div class="s NO"><div class=exp>strict mode</div>
+    <div class=act style="font-size:24px">WAIT</div><div class=why>No pair has a proven edge right now at your payout.<br>Don't trade - signals start by themselves when a pair qualifies.</div></div>`;}
   const ver=new Set(d.verified||[]);
   if(d.pairs&&d.pairs.length>1){$('mwCard').classList.remove('hidden');
     $('mw').innerHTML=d.pairs.map(p=>{const a=p.action==='NO TRADE'?'':p.action;
       const st=p.action==='CALL'?'<span class="st g">▲ CALL</span>':p.action==='PUT'?'<span class="st r">▼ PUT</span>':
-        p.action==='CLOSED'?'<span class=st style="color:var(--mut)">closed</span>':'<span class=st style="color:#6b7590">WAIT</span>';
+        p.action==='CLOSED'?'<span class=st style="color:var(--mut)">closed</span>':
+        p.action==='NO EDGE'?'<span class=st style="color:#4b5368">no edge</span>':'<span class=st style="color:#6b7590">WAIT</span>';
       return `<div class="mwr ${a}"><span>${p.rank?`<span class=rk>#${p.rank}</span>`:''}<b>${esc(p.asset)}</b><span class="tag ${p.verified?'t':'u'}">${p.verified?'✓':'unverified'}</span></span>
         <span class=xp>${p.expiry||''}m</span><span class=px>${p.price?p.price.toFixed(5):'—'}</span>${st}</div>`;}).join('');
     const nsig=d.pairs.filter(p=>p.action==='CALL'||p.action==='PUT').length;
-    $('mwTitle').textContent=(d.selection&&d.selection.auto?'Signal board · AUTO':'Signal board')+(nsig?` · ${nsig} signal${nsig>1?'s':''} now`:' · WAIT');}
+    const strict=d.selection&&d.selection.strict,edges=d.selection?d.selection.edges:0;
+    $('mwTitle').textContent=(d.selection&&d.selection.auto?'Signal board · AUTO':'Signal board')+(strict?' · STRICT':'')+
+      (nsig?` · ${nsig} signal${nsig>1?'s':''} now`:strict&&!edges?' · no proven edge':' · WAIT');}
   OPEN=d.open||[];PX={};(d.pairs||[]).forEach(p=>{if(p.price)PX[p.asset]=p.price;});if(d.asset&&d.price)PX[d.asset]=d.price;renderOpen();
   const sc=d.score||{};const tags=Object.keys(sc);
   if(tags.length>2){$('score').className='';

@@ -203,7 +203,8 @@ def cmd_live_rule(a):
         a.dashboard = True  # auto mode needs the ranking that runs with the dashboard
     else:
         assets = REAL_SCAN if a.asset.lower() == "all" else [x.strip() for x in a.asset.split(",")]
-    control = {"assets": list(assets), "expiry": expiry, "verified": set(verified), "auto": auto}
+    control = {"assets": list(assets), "expiry": expiry, "verified": set(verified), "auto": auto,
+               "strict": not a.all_signals}
     publish = None
     if a.dashboard:
         from otcagent import dashboard
@@ -211,6 +212,8 @@ def cmd_live_rule(a):
         publish = dashboard.publish
         if a.tf == 1:
             start_best_panel(dashboard, a.strategy, fn, a.payout, control)
+    print("STRICT mode: only pairs with a proven edge (✓) give signals; all others show WAIT."
+          if control["strict"] else "ALL-SIGNALS mode: unverified pairs also give signals (comparison only).")
     if auto:
         print("AUTO mode: watching all pairs, each with its own best expiry (refreshed every 5 min).")
         print("  " + ", ".join(f"#{control['rank'][p_]} {p_} {e}m" for p_, e in control.get("expiry_map", {}).items()))
@@ -642,7 +645,10 @@ def main():
     lv.add_argument("--strategy", help="run a rule from 'strategy --list' instead of the AI model; "
                     "--asset can then be a comma list, 'all', or 'auto' (all pairs, best expiry each)")
     lv.add_argument("--expiry", type=int, help="expiry in minutes to show with rule signals")
-    lv.add_argument("--payout", type=float, default=0.80, help="for the live score in stakes")
+    lv.add_argument("--payout", type=float, default=0.80,
+                    help="your real IQ Option payout, e.g. 0.85 - decides which pairs have an edge")
+    lv.add_argument("--all-signals", action="store_true",
+                    help="also show signals from unverified pairs (default: strict, proven pairs only)")
     sc = sub.add_parser("scan", help="collect + test many OTC assets, list the ones with an edge")
     sc.add_argument("--market", choices=["otc", "real"], default="otc",
                     help="otc = broker OTC pairs (default), real = real forex pairs (Mon-Fri)")
