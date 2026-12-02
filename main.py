@@ -147,6 +147,9 @@ def cmd_train(a):
 
 
 def cmd_live(a):
+    if getattr(a, "playbook", False):
+        a.strategy = a.strategy or "fade_level"
+        return cmd_live_rule(a)
     if a.strategy:
         return cmd_live_rule(a)
     _, model_path = paths(a.asset, a.tf)
@@ -212,6 +215,29 @@ def cmd_live_rule(a):
             raise SystemExit("--sessions: use asia, london, overlap, newyork (comma separated)")
     control = {"assets": list(assets), "expiry": expiry, "verified": set(verified), "auto": auto,
                "strict": not a.all_signals, "sessions": sessions}
+    if a.playbook:
+        from otcagent import playbook
+        pb = playbook.load()
+        if pb is None:
+            raise SystemExit("No playbook.json yet. Run first:  python main.py optimize --payout 0.85")
+        plays = {}
+        for p_ in pb["plays"]:
+            plays.setdefault(p_["pair"], []).append(p_)
+        control.update(plays=plays, assets=sorted(plays, key=lambda x: -max(q["profit_per_day"] for q in plays[x])),
+                       auto=False, rank={x: i + 1 for i, x in enumerate(
+                           sorted(plays, key=lambda x: -max(q["profit_per_day"] for q in plays[x])))})
+        a.payout = pb["payout"]
+        print(f"PLAYBOOK mode ({pb['created']}, payout {pb['payout']:.0%}): only the combinations that won "
+              f"on all three test periods give signals.")
+        if not plays:
+            print("  The playbook is EMPTY - nothing passed. Showing WAIT only. Re-run optimize later "
+                  "with fresh data (optimize --download).")
+        for x in control["assets"]:
+            print("  " + x + ": " + "; ".join(f"{q['strategy']} {q['expiry']}m"
+                                              f"{' (' + q['session'].split(' ')[0] + ')' if q['session'] else ''}"
+                                              for q in plays[x]))
+        if not plays:
+            control["assets"] = ["EURGBP"]
     publish = None
     if a.dashboard:
         from otcagent import dashboard
@@ -226,13 +252,14 @@ def cmd_live_rule(a):
     if auto:
         print("AUTO mode: watching all pairs, each with its own best expiry (refreshed every 5 min).")
         print("  " + ", ".join(f"#{control['rank'][p_]} {p_} {e}m" for p_, e in control.get("expiry_map", {}).items()))
-    print(f"Live rule '{a.strategy}' on {', '.join(control['assets'])}, {a.tf}-min candles, "
-          f"expiry {'best per pair' if auto else str(expiry) + ' min'}.\n"
-          f"  Passed the backtest (tested): {', '.join(v for v in assets if v in verified) or 'none of these'}"
-          f" - every other pair is UNVERIFIED.\n"
-          f"  {desc}\n  PRACTICE account only. Ctrl+C to stop.\n"
-          f"  Each signal is scored automatically at expiry (WIN/LOSS + running score); "
-          f"results go to results_log.jsonl")
+    if not a.playbook:
+        print(f"Live rule '{a.strategy}' on {', '.join(control['assets'])}, {a.tf}-min candles, "
+              f"expiry {'best per pair' if auto else str(expiry) + ' min'}.\n"
+              f"  Passed the backtest (tested): {', '.join(v for v in assets if v in verified) or 'none of these'}"
+              f" - every other pair is UNVERIFIED.\n"
+              f"  {desc}\n  PRACTICE account only. Ctrl+C to stop.\n"
+              f"  Each signal is scored automatically at expiry (WIN/LOSS + running score); "
+              f"results go to results_log.jsonl")
     notifier = make_notifier(tracker)
     run_rule_live(src, control["assets"], fn, a.tf, expiry, on_signal, tracker=tracker,
                   tag=a.strategy, publish=publish, verified=verified, control=control, notifier=notifier)
@@ -278,6 +305,41 @@ def cmd_report(a):
         print(f"\nOnly {n} signals - too few to judge. Differences can be pure luck until ~30+ per group.")
     print("✓ = beats break-even with 95% confidence. To trade only good sessions, start live with e.g.\n"
           "  --sessions asia      (or: london, overlap, newyork - comma separated)")
+
+
+def cmd_optimize(a):
+    from otcagent import playbook
+    from otcagent.strategies import STRATEGIES
+    if a.download:
+        src = data.IQOptionSource(account=a.account).connect_retry()
+        for p_ in REAL_SCAN:
+            try:
+                collect_asset(src, p_, a.days, 1)
+            except (Exception, SystemExit) as e:
+                print(f"  skipped {p_}: {e}")
+    frames = load_real_1m()
+    if not frames:
+        raise SystemExit("No 1-min data for real pairs. Run with --download.")
+    print(f"Optimizing on {len(frames)} pairs, payout {a.payout:.0%} (break-even {1 / (1 + a.payout):.2%})…")
+    pb = playbook.optimize(frames, {k: v[0] for k, v in STRATEGIES.items()}, a.payout)
+    playbook.save(pb)
+    print(f"\nTested {pb['tested']} combinations (strategy x pair x expiry x session).")
+    print(f"\nREMOVED strategies (never passed anywhere): {len(pb['removed_strategies'])}")
+    print("  " + ", ".join(pb["removed_strategies"]))
+    for r_ in pb["removed_by_live"]:
+        print(f"  REMOVED by your live results: {r_['strategy']} {r_['pair']} {r_['expiry']}m "
+              f"(live {r_['live_win']:.0%} over {r_['live_trades']})")
+    if not pb["plays"]:
+        print("\nKEPT: nothing. No strategy beat break-even on all three periods. Live --playbook will "
+              "show WAIT and give no signals - that is the honest result.")
+        return
+    print(f"\nKEPT ({len(pb['plays'])} plays, best first) - saved to playbook.json:")
+    print(f"  {'pair':<7}{'strategy':<22}{'exp':>4} {'session':<10}{'old':>6}{'mid':>6}{'new':>6}{'/day':>6}")
+    for r_ in pb["plays"][:25]:
+        ses = (r_["session"] or "all day").split(" ")[0]
+        print(f"  {r_['pair']:<7}{r_['strategy']:<22}{r_['expiry']:>3}m {ses:<10}"
+              f"{r_['win_a']:>6.0%}{r_['win_b']:>6.0%}{r_['win_c']:>6.0%}{r_['per_day']:>6.1f}")
+    print("\nRun only these:  python main.py live --playbook --dashboard")
 
 
 def make_notifier(tracker=None):
@@ -381,11 +443,13 @@ def start_best_panel(dashboard, strategy, fn, payout, control, expiries=(2, 3, 5
 
     def on_select(assets, expiry):
         if assets == ["AUTO"]:
+            control.pop("plays", None)
             control["auto"] = True
             apply_auto()
             print("App switched to AUTO: all pairs, each with its own best expiry.", flush=True)
             return True, "Auto mode: all pairs, best expiry for each - refreshed every 5 min."
         control["auto"] = False
+        control.pop("plays", None)  # a manual pick leaves playbook mode
         control.pop("expiry_map", None)
         control.pop("rank", None)
         if not 1 <= expiry <= 60:
@@ -681,6 +745,11 @@ def main():
         s.add_argument("--account", default="PRACTICE", choices=["PRACTICE", "REAL"])
         s.add_argument("--tf", type=int, choices=[1, 5], default=1,
                        help="candle size in minutes: 1 (expiries 1/2/3/5) or 5 (expiries 5/10/15)")
+    op = sub.add_parser("optimize", help="keep only winning strategy/pair/expiry/session combos -> playbook.json")
+    op.add_argument("--payout", type=float, default=0.85)
+    op.add_argument("--download", action="store_true", help="download fresh candles for all pairs first")
+    op.add_argument("--days", type=float, default=20)
+    op.add_argument("--account", default="PRACTICE", choices=["PRACTICE", "REAL"])
     rp = sub.add_parser("report", help="your real live results by session / pair / expiry")
     rp.add_argument("--file", default="results_log.jsonl")
     rp.add_argument("--payout", type=float, default=0.80)
@@ -702,6 +771,8 @@ def main():
     lv.add_argument("--expiry", type=int, help="expiry in minutes to show with rule signals")
     lv.add_argument("--payout", type=float, default=0.80,
                     help="your real IQ Option payout, e.g. 0.85 - decides which pairs have an edge")
+    lv.add_argument("--playbook", action="store_true",
+                    help="trade ONLY the combinations kept by 'optimize' (playbook.json)")
     lv.add_argument("--sessions", help="only give signals in these sessions: asia,london,overlap,newyork")
     lv.add_argument("--all-signals", action="store_true",
                     help="also show signals from unverified pairs (default: strict, proven pairs only)")
@@ -761,7 +832,7 @@ def main():
     a = p.parse_args()
     {"collect": cmd_collect, "train": cmd_train, "live": cmd_live, "demo": cmd_demo,
      "scan": cmd_scan, "strategy": cmd_strategy, "forex": cmd_forex, "forex-live": cmd_forex_live,
-     "best": cmd_best, "report": cmd_report, "notify-setup": cmd_notify_setup}[a.cmd](a)
+     "best": cmd_best, "report": cmd_report, "optimize": cmd_optimize, "notify-setup": cmd_notify_setup}[a.cmd](a)
 
 
 if __name__ == "__main__":

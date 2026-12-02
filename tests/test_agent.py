@@ -131,3 +131,19 @@ def test_candlestick_library_values():
     p = detect_all(data.synthetic(3000, seed=4))
     assert len(names(p)) >= 50
     assert set(np.unique(p[names(p)].to_numpy())) <= {-1, 0, 1}
+
+
+def test_playbook_keeps_real_edge_and_drops_noise(tmp_path):
+    import pandas as pd
+    from otcagent import playbook
+    from otcagent.strategies import STRATEGIES
+    frames = {}
+    for i, p in enumerate(["EURGBP", "EURUSD", "GBPUSD"]):
+        df = data.synthetic(20160, edge=0.5 if p == "EURGBP" else 0.0, seed=100 + i)
+        df.index = pd.date_range("2026-11-13", periods=len(df), freq="1min", tz="UTC")
+        frames[p] = df[df.index.dayofweek < 5]
+    strat = {k: STRATEGIES[k][0] for k in ("three_candle_reversal", "fade_level", "ema_cross")}
+    pb = playbook.optimize(frames, strat, 0.85, live_path=str(tmp_path / "none.jsonl"), log=lambda *a: None)
+    pairs = {p["pair"] for p in pb["plays"]}
+    assert "EURGBP" in pairs and pairs <= {"EURGBP"}
+    assert "ema_cross" in pb["removed_strategies"]

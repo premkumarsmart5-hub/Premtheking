@@ -144,12 +144,22 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                 if tracker:
                     for line in tracker.update(df, asset):
                         print(line, flush=True)
-                sgn = int(rule_fn(df).iloc[-1])
                 stamp = df.index[-1]
                 price = float(df["close"].iloc[-1])
-                note = (control["vfn"](asset, exp) if control and control.get("vfn")
-                        else ("backtest" if asset in verified else None))
-                no_edge = bool(control and control.get("strict") and note is None)
+                play_tag = tag
+                has_plays = False
+                if control and control.get("plays") is not None:
+                    has_plays = bool(control["plays"].get(asset))
+                    # PLAYBOOK: only the strategy/expiry/session combinations that passed optimize
+                    sgn, exp, note, play_tag = playbook_signal(df, stamp, control["plays"].get(asset, []))
+                    if sgn == 0 and control["plays"].get(asset):
+                        exp = control["plays"][asset][0]["expiry"]
+                    no_edge = not control["plays"].get(asset)
+                else:
+                    sgn = int(rule_fn(df).iloc[-1])
+                    note = (control["vfn"](asset, exp) if control and control.get("vfn")
+                            else ("backtest" if asset in verified else None))
+                    no_edge = bool(control and control.get("strict") and note is None)
                 if no_edge:
                     sgn = 0  # strict mode: a pair without a proven edge never gives a signal
                 off_session = False
@@ -161,8 +171,8 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                 action = ("CALL" if sgn > 0 else "PUT" if sgn < 0 else
                           "OFF SESSION" if off_session else ("NO EDGE" if no_edge else "WAIT"))
                 pairs.append({"asset": asset, "price": price, "candle_time": str(stamp), "expiry": exp,
-                              "rank": rank.get(asset), "action": action, "verified": note is not None,
-                              "tested": note})
+                              "rank": rank.get(asset), "action": action,
+                              "verified": note is not None or has_plays, "tested": note or ("playbook" if has_plays else None)})
                 if sgn == 0:
                     continue
                 mark = f"tested: {note}" if note else "UNVERIFIED"
@@ -174,7 +184,7 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                     notifier.signal(asset, action, exp, price, note is not None,
                                     f"Tested: {note}." if note else "")
                 if tracker:
-                    tracker.add(f"{tag} {exp}m {asset}", asset, stamp, price, action, exp)
+                    tracker.add(f"{play_tag} {exp}m {asset}", asset, stamp, price, action, exp)
                 on_signal({"asset": asset, "candle_time": str(stamp), "price": price, "action": action,
                            "expiry_min": exp, "verified": note is not None, "tested": note,
                            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
@@ -220,6 +230,32 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                                         f"no signal on {n_edge if control and control.get('strict') else len(live)} "
                                         f"pair(s) with an edge - wait"),
                          "backtest_win_rate": None, "backtest_trades": 0}}})
+
+
+def playbook_signal(df, stamp, plays):
+    """Run this pair's playbook entries on the last closed candle.
+    Returns (direction, expiry, note, strategy). Conflicting entries -> no trade."""
+    from .forex_features import session_name
+    from .strategies import STRATEGIES
+    if not plays:
+        return 0, None, None, "playbook"
+    sess = session_name(stamp)
+    cache, fired = {}, []
+    for p in plays:
+        if p.get("session") and p["session"] != sess:
+            continue
+        name = p["strategy"]
+        if name not in cache:
+            cache[name] = int(STRATEGIES[name][0](df).iloc[-1])
+        if cache[name]:
+            fired.append((cache[name], p))
+    if not fired or len({d for d, _ in fired}) > 1:
+        return 0, None, None, "playbook"
+    d, p = max(fired, key=lambda x: x[1]["profit_per_day"])
+    where = f", {p['session'].split(' ')[0]} only" if p.get("session") else ""
+    note = (f"playbook {p['strategy']} {p['expiry']}m{where}: backtest {p['win_bc']:.0%} on newest data"
+            + (f", live {p['live_win']:.0%}/{p['live_trades']}" if p.get("live_trades") else ""))
+    return d, p["expiry"], note, p["strategy"]
 
 
 def market_closed_text(asset):
