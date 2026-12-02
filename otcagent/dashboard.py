@@ -135,6 +135,14 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
 .ot .cd{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
 .ot .st2{font-size:12px;font-weight:700;padding:3px 8px;border-radius:99px;white-space:nowrap;flex:none}
 .ot .st2.w{background:#22c55e22;color:var(--call)}.ot .st2.l{background:#ef444422;color:var(--put)}.ot .st2.e{background:#f59e0b22;color:var(--warn)}
+.pick{display:flex;flex-wrap:wrap;gap:6px}
+.pk{font-size:12.5px;padding:6px 12px;border-radius:99px;background:var(--card2);border:1px solid var(--line);color:var(--txt);cursor:pointer;user-select:none;transition:all .15s}
+.pk.on{background:linear-gradient(135deg,#2563eb,#7c3aed);border-color:transparent;color:#fff;box-shadow:0 4px 14px #4f46e555}
+.fcg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.fcg div{background:var(--card2);border-radius:12px;padding:9px 10px;font-size:12.5px}
+.fcg span{display:block;color:var(--mut);font-size:11px;margin-bottom:2px}.fcg b{font-size:14px}
+.dirbox{margin-top:10px;border-radius:14px;padding:12px;text-align:center;background:var(--card2);border:1px solid var(--line)}
+.dirbox b{font-size:20px}.dirbox.CALL{border-color:#22c55e88;background:#22c55e14}.dirbox.PUT{border-color:#ef444488;background:#ef444414}
 .foot{color:#f59e0bcc;font-size:12px;text-align:center;margin-top:8px}
 .hidden{display:none}
 </style></head><body>
@@ -163,6 +171,9 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
     </div>
   </div>
   <div class=card><h2>Signal</h2><div class=sig id=sig></div></div>
+  <div class="card hidden" id=fcCard><h2>Next 15 minutes</h2>
+    <div class=pick id=fcPairs style="margin-bottom:10px"></div>
+    <div id=fcChart></div><div id=fcInfo></div></div>
   <div class="card hidden" id=openCard><h2>Open trades</h2><div class=feed id=openList></div></div>
   <div class="card hidden" id=mwCard><h2 id=mwTitle>Signal board</h2><div class=mw id=mw></div></div>
 
@@ -259,6 +270,7 @@ function render(d){
     const strict=d.selection&&d.selection.strict,edges=d.selection?d.selection.edges:0;
     $('mwTitle').textContent=(d.selection&&d.selection.auto?'Signal board · AUTO':'Signal board')+(strict?' · STRICT':'')+
       (nsig?` · ${nsig} signal${nsig>1?'s':''} now`:strict&&!edges?' · no proven edge':' · WAIT');}
+  if(d.forecast){FC=d.forecast;renderFC();}
   OPEN=d.open||[];PX={};(d.pairs||[]).forEach(p=>{if(p.price)PX[p.asset]=p.price;});if(d.asset&&d.price)PX[d.asset]=d.price;renderOpen();
   const sc=d.score||{};const tags=Object.keys(sc);
   if(tags.length>2){$('score').className='';
@@ -351,6 +363,45 @@ function renderBest(){if(!best){return;}$('bestCard').classList.remove('hidden')
     `No pair passed for ${bexp} min${bmode==='session'?' in this session':''} - nothing recommended.`)+` Updated ${best.computed_at||''}.`;}
 async function loadBest(){try{const r=await fetch('/api/best',{cache:'no-store'});const b=await r.json();if(b){best=b;renderBest();}}catch(e){}}
 loadBest();setInterval(loadBest,60000);
+let FC={},fcSel=null,fcKey='';
+function fmtP(v,pp){return v.toFixed(pp>=0.01?3:5);}
+function renderFC(){const keys=Object.keys(FC);if(!keys.length){$('fcCard').classList.add('hidden');return;}
+  $('fcCard').classList.remove('hidden');if(!fcSel||!FC[fcSel])fcSel=keys[0];
+  const k=fcSel+'|'+FC[fcSel].time+'|'+FC[fcSel].now+'|'+keys.join(',')+'|'+JSON.stringify(FC[fcSel].direction);
+  if(k===fcKey)return;fcKey=k;  // redraw only when something changed (no flicker)
+  $('fcPairs').innerHTML=keys.length>1?keys.map(k=>`<span class="pk ${k===fcSel?'on':''}" data-k="${esc(k)}">${esc(k)}</span>`).join(''):'';
+  $('fcPairs').querySelectorAll('.pk').forEach(el=>el.onclick=()=>{fcSel=el.dataset.k;renderFC();});
+  const f=FC[fcSel],H=f.history,B=f.bands,W=340,Hh=190,n=H.length+B.length;
+  const lo=Math.min(...H,...B.map(b=>b.lo95)),hi=Math.max(...H,...B.map(b=>b.hi95)),pad=(hi-lo)*0.06||1e-5;
+  const X=i=>8+i*(W-58)/(n-1),Y=v=>10+(Hh-30)*(1-(v-(lo-pad))/((hi+pad)-(lo-pad)));
+  const x0=X(H.length-1),poly=(a,b)=>{let pts=[`${x0},${Y(f.now)}`];B.forEach((p,i)=>pts.push(`${X(H.length+i)},${Y(p[a])}`));
+    for(let i=B.length-1;i>=0;i--)pts.push(`${X(H.length+i)},${Y(B[i][b])}`);return pts.join(' ');};
+  const line=H.map((v,i)=>`${X(i)},${Y(v)}`).join(' '),L=B[B.length-1];
+  $('fcChart').innerHTML=`<svg viewBox="0 0 ${W} ${Hh}" width=100% style="display:block">
+    <polygon points="${poly('hi95','lo95')}" fill="#60a5fa" opacity=.13><animate attributeName=opacity from=0 to=.13 dur=.8s /></polygon>
+    <polygon points="${poly('hi80','lo80')}" fill="#60a5fa" opacity=.2><animate attributeName=opacity from=0 to=.2 dur=.8s /></polygon>
+    <polygon points="${poly('hi50','lo50')}" fill="#818cf8" opacity=.32><animate attributeName=opacity from=0 to=.32 dur=.8s /></polygon>
+    <line x1=${x0} x2=${x0} y1=8 y2=${Hh-20} stroke="#8b95a8" stroke-dasharray="3 3" opacity=.6 />
+    <polyline points="${line}" fill=none stroke="#e9edf5" stroke-width=1.8 stroke-linejoin=round />
+    <circle cx=${x0} cy=${Y(f.now)} r=4 fill="#60a5fa"><animate attributeName=r values="3;6;3" dur=1.6s repeatCount=indefinite /></circle>
+    <text x=${X(n-1)+4} y=${Y(L.hi80)+4} font-size=10 fill="#93c5fd">${fmtP(L.hi80,f.pip)}</text>
+    <text x=${X(n-1)+4} y=${Y(L.lo80)+4} font-size=10 fill="#93c5fd">${fmtP(L.lo80,f.pip)}</text>
+    <text x=8 y=${Hh-5} font-size=10 fill="#8b95a8">-60 min</text><text x=${x0-10} y=${Hh-5} font-size=10 fill="#8b95a8">now</text>
+    <text x=${X(n-1)-22} y=${Hh-5} font-size=10 fill="#8b95a8">+15 min</text></svg>`;
+  const d=f.direction,bt=new Date(f.next_busy.time),cov=f.coverage80;
+  const dir=d?`<div class="dirbox ${d.lean}"><b class=${d.lean==='CALL'?'g':'r'}>${d.lean==='CALL'?'▲ UP':'▼ DOWN'} lean · ${d.expiry} min</b>
+      <div class=sub style="margin-top:4px">${esc(d.note||'')}</div></div>`:
+    `<div class=dirbox><b style="color:var(--mut)">No clear direction · ≈ 50 / 50</b>
+      <div class=sub style="margin-top:4px">Nobody can see the next 15 minutes. A direction is shown only when a proven playbook signal fires.</div></div>`;
+  $('fcInfo').innerHTML=`<div class=sub style="margin-top:6px">Most likely (80%) range in 15 min: <b style="color:var(--txt)">${fmtP(L.lo80,f.pip)} – ${fmtP(L.hi80,f.pip)}</b>
+      (±${f.range80_pips} pips)${cov!==null?` · this range was right <b style="color:${Math.abs(cov-0.8)<0.07?'var(--call)':'var(--warn)'}">${Math.round(cov*100)}%</b> of the time lately`:''}</div>
+    ${dir}<div class=fcg>
+    <div><span>Trend 15m / 1h</span><b>${f.trend15} / ${f.trend60}</b></div>
+    <div><span>Market</span><b>${f.regime}</b> <span style="display:inline">ADX ${f.adx}</span></div>
+    <div><span>Volatility</span><b class=${f.vol_state==='wild'?'r':f.vol_state==='quiet'?'':'g'}>${f.vol_state}</b> <span style="display:inline">${f.vol_ratio}× normal</span></div>
+    <div><span>Next busy time</span><b>${bt.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}</b> <span style="display:inline">${esc(f.next_busy.label)} · in ${fmtM(f.next_busy.minutes)}</span></div></div>
+    ${f.next_busy.minutes<=20?'<div class=sub style="margin-top:8px;color:var(--warn)">⚠ Busy time soon - prices can jump. Many traders wait until it passes.</div>':''}
+    ${f.vol_state==='wild'?'<div class=sub style="margin-top:4px;color:var(--warn)">⚠ Volatility is unusually high right now.</div>':''}`;}
 async function poll(){try{const r=await fetch('/api/latest',{cache:'no-store'});render(await r.json());}
   catch(e){$('dot').className='dot off';$('livetxt').textContent='offline';$('sub').textContent='agent not running? start it in Termux';}}
 poll();setInterval(poll,2000);

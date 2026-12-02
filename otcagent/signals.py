@@ -128,6 +128,7 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
         if control:  # the app may have switched pair / expiry
             assets, expiry, verified = list(control["assets"]), control["expiry"], set(control["verified"])
         pairs, fired, closed = [], [], 0
+        forecasts = {}
         emap = (control.get("expiry_map") or {}) if control else {}
         rank = (control.get("rank") or {}) if control else {}
         for asset in assets:
@@ -173,6 +174,15 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                 pairs.append({"asset": asset, "price": price, "candle_time": str(stamp), "expiry": exp,
                               "rank": rank.get(asset), "action": action,
                               "verified": note is not None or has_plays, "tested": note or ("playbook" if has_plays else None)})
+                try:
+                    from .forecast import forecast
+                    fc = forecast(df, asset)
+                    if fc:
+                        fc["direction"] = ({"lean": action, "note": note, "expiry": exp}
+                                           if sgn != 0 and note else None)
+                        forecasts[asset] = fc
+                except Exception:  # noqa: BLE001 - a forecast problem must never stop signals
+                    pass
                 if sgn == 0:
                     continue
                 mark = f"tested: {note}" if note else "UNVERIFIED"
@@ -222,6 +232,7 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                                    "auto": bool(control and control.get("auto")),
                                    "strict": bool(control and control.get("strict")), "edges": n_edge},
                      "verified": [p["asset"] for p in pairs if p.get("verified")],
+                     "forecast": forecasts,
                      "signals": {f"{fexp}m": {
                          "action": act, "lean": act, "confidence": 1.0 if fired else 0.0,
                          "reason": (f"{focus['asset']} · rule fired" + ("" if focus["verified"] else " · UNVERIFIED pair"))
