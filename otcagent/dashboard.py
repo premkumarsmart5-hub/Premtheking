@@ -143,6 +143,8 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
 .fcg span{display:block;color:var(--mut);font-size:11px;margin-bottom:2px}.fcg b{font-size:14px}
 .dirbox{margin-top:10px;border-radius:14px;padding:12px;text-align:center;background:var(--card2);border:1px solid var(--line)}
 .dirbox b{font-size:20px}.dirbox.CALL{border-color:#22c55e88;background:#22c55e14}.dirbox.PUT{border-color:#ef444488;background:#ef444414}
+.pbmode{display:none}
+#pbList .st2.w{background:#22c55e22;color:var(--call)}#pbList .st2.e{background:#f59e0b22;color:var(--warn)}
 .foot{color:#f59e0bcc;font-size:12px;text-align:center;margin-top:8px}
 .hidden{display:none}
 </style></head><body>
@@ -171,6 +173,7 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
     </div>
   </div>
   <div class=card><h2>Signal</h2><div class=sig id=sig></div></div>
+  <div class="card hidden" id=pbCard><h2>Your playbook</h2><div id=pbList></div></div>
   <div class="card hidden" id=fcCard><h2>Next 15 minutes</h2>
     <div class=pick id=fcPairs style="margin-bottom:10px"></div>
     <div id=fcChart></div><div id=fcInfo></div></div>
@@ -255,7 +258,7 @@ function render(d){
       <div class=why style="margin-top:4px">AI lean ${esc(v.lean)} ${conf}%</div>`:''}</div>`;
     const key=d.candle_time+k+v.action;if((c==='CALL'||c==='PUT')&&key!==lastKey){lastKey=key;alertSig(c,k,d.pairs?d.asset:'');}}
   $('sig').innerHTML=h;
-  if(d.selection&&d.selection.strict&&!d.selection.edges){$('sig').innerHTML=`<div class="s NO"><div class=exp>strict mode</div>
+  if(d.selection&&d.selection.strict&&!d.selection.edges&&!d.selection.playbook){$('sig').innerHTML=`<div class="s NO"><div class=exp>strict mode</div>
     <div class=act style="font-size:24px">WAIT</div><div class=why>No pair has a proven edge right now at your payout.<br>Don't trade - signals start by themselves when a pair qualifies.</div></div>`;}
   const ver=new Set(d.verified||[]);
   if(d.pairs&&d.pairs.length>1){$('mwCard').classList.remove('hidden');
@@ -271,6 +274,16 @@ function render(d){
     $('mwTitle').textContent=(d.selection&&d.selection.auto?'Signal board · AUTO':'Signal board')+(strict?' · STRICT':'')+
       (nsig?` · ${nsig} signal${nsig>1?'s':''} now`:strict&&!edges?' · no proven edge':' · WAIT');}
   if(d.forecast){FC=d.forecast;renderFC();}
+  const PB=d.selection&&d.selection.playbook;
+  $('pbCard').classList.toggle('hidden',!PB);$('bestCard').classList.toggle('pbmode',!!PB);
+  if(PB){const cur=sessNow()[0],plays=d.plays||[];
+    $('pbList').innerHTML=plays.length?plays.map(q=>{const act=!q.session||q.session===cur;
+      return `<div class=br style="grid-template-columns:1.3fr 1fr auto"><span><b>${esc(q.pair)}</b> <span class=xp>${q.expiry}m</span><br>
+        <span class=sub>${esc(q.strategy.replace(/_/g,' '))} · ${q.session?esc(q.session.split(' ')[0])+' only':'all day'}</span></span>
+        <span class=sub>tests ${Math.round(q.win_a*100)}/${Math.round(q.win_b*100)}/${Math.round(q.win_c*100)}%${q.live_trades?`<br>live ${Math.round(q.live_win*100)}% of ${q.live_trades}`:''}</span>
+        <span class="st2 ${act?'w':'e'}" style="font-size:11.5px;padding:3px 8px;border-radius:99px;white-space:nowrap">${act?'active now':'not now'}</span></div>`;}).join('')+
+      '<div class=sub style="margin-top:8px">Only these give signals. Re-run optimize every few days to refresh.</div>'
+      :'<div class=empty>Empty playbook - nothing passed all tests. The agent only shows WAIT.</div>';}
   OPEN=d.open||[];PX={};(d.pairs||[]).forEach(p=>{if(p.price)PX[p.asset]=p.price;});if(d.asset&&d.price)PX[d.asset]=d.price;renderOpen();
   const sc=d.score||{};const tags=Object.keys(sc);
   if(tags.length>2){$('score').className='';

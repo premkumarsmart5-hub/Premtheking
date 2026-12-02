@@ -230,13 +230,20 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                      "indicators": {"strategy": f"{tag} {fexp}m"}, **(tracker.snapshot() if tracker else {}),
                      "selection": {"assets": assets, "expiry": expiry, "strategy": tag,
                                    "auto": bool(control and control.get("auto")),
-                                   "strict": bool(control and control.get("strict")), "edges": n_edge},
+                                   "strict": bool(control and control.get("strict")), "edges": n_edge,
+                                   "playbook": bool(control and control.get("plays") is not None)},
+                     "plays": ([{k: q.get(k) for k in ("pair", "strategy", "expiry", "session", "win_a", "win_b",
+                                                        "win_c", "per_day", "live_trades", "live_win")}
+                                for v in control["plays"].values() for q in v]
+                               if control and control.get("plays") is not None else None),
                      "verified": [p["asset"] for p in pairs if p.get("verified")],
                      "forecast": forecasts,
                      "signals": {f"{fexp}m": {
                          "action": act, "lean": act, "confidence": 1.0 if fired else 0.0,
                          "reason": (f"{focus['asset']} · rule fired" + ("" if focus["verified"] else " · UNVERIFIED pair"))
-                         if fired else ("No proven edge on any pair right now - WAIT, don't trade"
+                         if fired else ("Playbook: waiting for one of your kept plays to fire"
+                                        if control and control.get("plays") else
+                                        "No proven edge on any pair right now - WAIT, don't trade"
                                         if control and control.get("strict") and n_edge == 0 else
                                         f"no signal on {n_edge if control and control.get('strict') else len(live)} "
                                         f"pair(s) with an edge - wait"),
