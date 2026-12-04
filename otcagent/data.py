@@ -48,7 +48,7 @@ class IQOptionSource:
         _quiet_logout()
         try:
             self.api = IQ_Option(self.email, self.password)
-            ok, reason = self.api.connect()
+            ok, reason = _with_timeout(self.api.connect, 45)
         except Exception as e:  # noqa: BLE001  (DNS / socket errors raised by the library)
             ok, reason = False, str(e)
         if not ok:
@@ -245,3 +245,23 @@ def _quiet_logout():
         lo.Logout._quiet = True
     except Exception:  # noqa: BLE001
         pass
+
+
+def _with_timeout(fn, seconds):
+    """Run fn() but give up after `seconds` (the library can wait forever on a dead connection)."""
+    import threading
+    box = {}
+
+    def run():
+        try:
+            box["v"] = fn()
+        except Exception as e:  # noqa: BLE001
+            box["e"] = e
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(seconds)
+    if "v" in box:
+        return box["v"]
+    if "e" in box:
+        raise box["e"]
+    return False, f"no answer from IQ Option in {seconds}s"

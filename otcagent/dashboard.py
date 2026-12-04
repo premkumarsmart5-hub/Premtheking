@@ -148,7 +148,8 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
 .foot{color:#f59e0bcc;font-size:12px;text-align:center;margin-top:8px}
 .hidden{display:none}
 </style></head><body>
-<div class=flash id=flash></div><div class=toast id=toast></div>
+<div class=flash id=flash></div>
+<div id=stale class=hidden style="position:sticky;top:0;z-index:8;background:#b91c1c;color:#fff;border-radius:14px;padding:10px 14px;margin-bottom:10px;font-size:13px;font-weight:600"></div><div class=toast id=toast></div>
 <div class=top>
   <div class=brand><div class=logo>FX</div><div><h1>Forex Signal Agent</h1><div class=sub id=sub>connecting…</div></div></div>
   <div class=live><span class="dot off" id=dot></span><span id=livetxt>waiting</span></div>
@@ -197,7 +198,7 @@ table.sc td{padding:7px 4px;border-bottom:1px solid var(--line)}table.sc td:not(
 
 <script>
 const $=id=>document.getElementById(id);
-let lastKey="",lastPrice=null,lastRes="",tf=1,sound=false,actx=null;
+let SERVER_T=0,FETCH_OK=0,lastKey="",lastPrice=null,lastRes="",tf=1,sound=false,actx=null;
 $('snd').onclick=()=>{sound=!sound;$('snd').textContent=sound?'🔔 sound on':'🔕 sound off';
   if(sound&&!actx){try{actx=new (window.AudioContext||window.webkitAudioContext)();}catch(e){}}};
 function beep(up){if(!sound||!actx)return;const o=actx.createOscillator(),g=actx.createGain();
@@ -415,7 +416,14 @@ function renderFC(){const keys=Object.keys(FC);if(!keys.length){$('fcCard').clas
     <div><span>Next busy time</span><b>${bt.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}</b> <span style="display:inline">${esc(f.next_busy.label)} · in ${fmtM(f.next_busy.minutes)}</span></div></div>
     ${f.next_busy.minutes<=20?'<div class=sub style="margin-top:8px;color:var(--warn)">⚠ Busy time soon - prices can jump. Many traders wait until it passes.</div>':''}
     ${f.vol_state==='wild'?'<div class=sub style="margin-top:4px;color:var(--warn)">⚠ Volatility is unusually high right now.</div>':''}`;}
-async function poll(){try{const r=await fetch('/api/latest',{cache:'no-store'});render(await r.json());}
+function staleCheck(){const now=Date.now()/1000,el=$('stale');let msg='';
+  if(FETCH_OK&&now-FETCH_OK>20)msg='⚠ Agent not reachable - Termux may be closed. Open Termux and start it again (./fx).';
+  else if(SERVER_T&&now-SERVER_T>150)msg=`⚠ No new data for ${Math.round((now-SERVER_T)/60)} min - the agent may be stuck. It restarts itself after 5 min; if not, restart it in Termux.`;
+  el.textContent=msg;el.classList.toggle('hidden',!msg);
+  if(SERVER_T){const ago=Math.round(now-SERVER_T);const t=$('livetxt');if(t&&!msg&&$('dot').className==='dot')t.textContent='LIVE · '+(ago<60?ago+'s':Math.round(ago/60)+'m')+' ago';}}
+setInterval(staleCheck,1000);
+async function poll(){try{const r=await fetch('/api/latest',{cache:'no-store'});const j=await r.json();FETCH_OK=Date.now()/1000;
+  if(j&&j.server_time)SERVER_T=j.server_time;render(j);}
   catch(e){$('dot').className='dot off';$('livetxt').textContent='offline';$('sub').textContent='agent not running? start it in Termux';}}
 poll();setInterval(poll,2000);
 </script></body></html>"""

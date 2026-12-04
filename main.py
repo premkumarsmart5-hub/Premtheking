@@ -175,6 +175,30 @@ def cmd_live(a):
     run_live(src, a.asset, bundle, on_signal)
 
 
+def start_watchdog(control, limit=300):
+    """If the live loop has not finished a minute for `limit` seconds (stuck connection),
+    restart the whole agent in place - no need to touch the phone."""
+    import os
+    import sys
+    import threading
+    import time as _t
+    control.setdefault("beat", _t.time())
+    limit = int(os.environ.get("FX_WATCHDOG_SECS", limit))
+
+    def watch():
+        while True:
+            _t.sleep(min(30, max(1, limit // 3)))
+            idle = _t.time() - control.get("beat", _t.time())
+            if idle > limit:
+                print(f"\nWATCHDOG: no update for {int(idle)}s - restarting the agent…", flush=True)
+                try:
+                    os.execv(sys.executable, [sys.executable] + sys.argv)
+                except Exception as e:  # noqa: BLE001
+                    print(f"WATCHDOG restart failed: {e}", flush=True)
+                    os._exit(3)
+    threading.Thread(target=watch, daemon=True).start()
+
+
 def cmd_live_rule(a):
     from otcagent.signals import run_rule_live
     from otcagent.strategies import STRATEGIES
@@ -261,6 +285,7 @@ def cmd_live_rule(a):
               f"  Each signal is scored automatically at expiry (WIN/LOSS + running score); "
               f"results go to results_log.jsonl")
     notifier = make_notifier(tracker)
+    start_watchdog(control)
     run_rule_live(src, control["assets"], fn, a.tf, expiry, on_signal, tracker=tracker,
                   tag=a.strategy, publish=publish, verified=verified, control=control, notifier=notifier)
 
@@ -682,12 +707,15 @@ def cmd_forex_live(a):
     lookback = 3000 if a.tf == 1 else 2000
     log = Path("forex_signals_log.jsonl")
     print(f"Forex agent live on {a.asset}, {a.tf}-min candles. Ctrl+C to stop.")
+    beat = {}
+    start_watchdog(beat)
     if a.show_all:
         print(f"  --show-all: the AI's lean is also shown as a PAPER signal whenever its confidence "
               f">= {a.show_all:.2f}, even if that expiry did not pass the backtest. These are marked "
               "'(unverified)' and scored separately.")
     while True:
         _t.sleep(sec - (_t.time() % sec) + 1.0)
+        beat["beat"] = _t.time()
         try:
             df = src.candles(a.asset, lookback, size=sec)
             if len(df) and df.index[-1].timestamp() > _t.time() - sec:

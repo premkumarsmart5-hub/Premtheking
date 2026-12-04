@@ -125,6 +125,8 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
     sec = 60 * tf
     while True:
         time.sleep(sec - (time.time() % sec) + 1.0)
+        if control is not None:
+            control["beat"] = time.time()  # watchdog: the loop is alive
         if control:  # the app may have switched pair / expiry
             assets, expiry, verified = list(control["assets"]), control["expiry"], set(control["verified"])
         pairs, fired, closed = [], [], 0
@@ -203,13 +205,13 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
         if closed == len(assets):
             print(f"{', '.join(assets)}: market closed / no fresh candles - no signals", flush=True)
             if publish:
-                publish({"status": market_closed_text(assets[0] if len(assets) == 1 else "Forex")})
+                publish({"server_time": datetime.now(timezone.utc).timestamp(), "status": market_closed_text(assets[0] if len(assets) == 1 else "Forex")})
             continue
         live = [p for p in pairs if p.get("price") is not None]
         if not live:  # every pair failed: internet / IQ Option down - keep waiting
             print("offline: no connection to IQ Option - will retry at the next candle", flush=True)
             if publish:
-                publish({"status": "Connection lost - reconnecting automatically…", "offline": True})
+                publish({"server_time": datetime.now(timezone.utc).timestamp(), "status": "Connection lost - reconnecting automatically…", "offline": True})
             continue
         n_edge = sum(1 for p in live if p.get("verified"))
         if not fired:
@@ -225,7 +227,8 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
             focus = sorted(fired, key=lambda p: (not p["verified"], p.get("rank") or 99))[0] if fired else live[0]
             act = focus["action"]
             fexp = focus.get("expiry", expiry)
-            publish({"asset": focus["asset"], "candle_time": focus["candle_time"], "price": focus["price"],
+            publish({"server_time": datetime.now(timezone.utc).timestamp(),
+                     "asset": focus["asset"], "candle_time": focus["candle_time"], "price": focus["price"],
                      "breakeven": 0.5556, "patterns": [], "tf": tf, "pairs": pairs,
                      "indicators": {"strategy": f"{tag} {fexp}m"}, **(tracker.snapshot() if tracker else {}),
                      "selection": {"assets": assets, "expiry": expiry, "strategy": tag,
