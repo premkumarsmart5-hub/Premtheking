@@ -202,6 +202,9 @@ def run_rule_live(source, assets, rule_fn, tf, expiry, on_signal, lookback=400,
                            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
             except (Exception, SystemExit) as e:  # keep running through network hiccups
                 print(f"live error ({asset}): {e}", flush=True)
+                if isinstance(e, ConnectionError):
+                    print("offline - skipping the other pairs this minute", flush=True)
+                    break  # internet down: don't wait on every pair, try again next candle
         if closed == len(assets):
             print(f"{', '.join(assets)}: market closed / no fresh candles - no signals", flush=True)
             if publish:

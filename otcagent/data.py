@@ -126,7 +126,8 @@ class IQOptionSource:
         remaining = count
         while remaining > 0:
             n = min(1000, remaining)
-            batch = self._get_with_retry(asset, n, end_time, size=size)
+            batch = self._get_with_retry(asset, n, end_time, size=size,
+                                         tries=getattr(self, "tries", 5), timeout=getattr(self, "timeout", 30))
             if not batch:
                 break
             out = batch + out

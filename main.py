@@ -157,6 +157,7 @@ def cmd_live(a):
         raise SystemExit(f"No model {model_path}. Run first:  python main.py train --tf {a.tf} --asset {a.asset}")
     bundle = load_bundle(model_path)
     src = data.IQOptionSource(account=a.account).connect_retry()
+    src.tries, src.timeout = 2, 20
     publish = None
     if a.dashboard:
         from otcagent import dashboard
@@ -191,11 +192,7 @@ def start_watchdog(control, limit=300):
             idle = _t.time() - control.get("beat", _t.time())
             if idle > limit:
                 print(f"\nWATCHDOG: no update for {int(idle)}s - restarting the agent…", flush=True)
-                try:
-                    os.execv(sys.executable, [sys.executable] + sys.argv)
-                except Exception as e:  # noqa: BLE001
-                    print(f"WATCHDOG restart failed: {e}", flush=True)
-                    os._exit(3)
+                os._exit(75)  # the supervisor (main) starts a fresh agent
     threading.Thread(target=watch, daemon=True).start()
 
 
@@ -208,6 +205,7 @@ def cmd_live_rule(a):
     expiry = a.expiry or a.tf
     from otcagent.tracker import Tracker
     src = data.IQOptionSource(account=a.account).connect_retry()
+    src.tries, src.timeout = 2, 20  # live: fail fast when offline, retry at the next candle
     log = Path("rule_signals_log.jsonl")
     tracker = Tracker(a.tf, "results_log.jsonl", a.payout)
 
@@ -695,6 +693,7 @@ def cmd_forex_live(a):
         print(f"note: {a.asset} was not in training ({', '.join(bundle['pairs'])}); "
               "analysis still works but is less reliable.")
     src = data.IQOptionSource(account=a.account).connect_retry()
+    src.tries, src.timeout = 2, 20
     publish = None
     if a.dashboard:
         from otcagent import dashboard
@@ -863,8 +862,40 @@ def main():
      "best": cmd_best, "report": cmd_report, "optimize": cmd_optimize, "notify-setup": cmd_notify_setup}[a.cmd](a)
 
 
+def supervise():
+    """Run the live agent as a child process and start it again if it crashes or freezes
+    (watchdog exit, segmentation fault, ...). Ctrl+C stops everything."""
+    import os
+    import subprocess
+    import sys
+    import time as _t
+    env = dict(os.environ, FX_CHILD="1")
+    restarts = 0
+    while True:
+        try:
+            code = subprocess.run([sys.executable] + sys.argv, env=env).returncode
+        except KeyboardInterrupt:
+            return  # Ctrl+C: the agent already printed "Stopped."
+        if code == 0 or code == 2:  # normal stop / bad command line
+            return
+        restarts += 1
+        print(f"\nAgent stopped unexpectedly (code {code}). Restarting in 10 s… (restart #{restarts})",
+              flush=True)
+        try:
+            _t.sleep(10)
+        except KeyboardInterrupt:
+            print("\nStopped.")
+            return
+
+
 if __name__ == "__main__":
-    try:
-        main()
-    except KeyboardInterrupt:
-        print("\nStopped.")
+    import os as _os
+    import sys as _sys
+    if (len(_sys.argv) > 1 and _sys.argv[1] in ("live", "forex-live")
+            and _os.environ.get("FX_CHILD") != "1"):
+        supervise()
+    else:
+        try:
+            main()
+        except KeyboardInterrupt:
+            print("\nStopped.")
